@@ -4,9 +4,8 @@ import { ConnectionProvider, WalletProvider } from "@solana/wallet-adapter-react
 import { LedgerWalletAdapter } from "@solana/wallet-adapter-ledger";
 import { PhantomWalletAdapter } from "@solana/wallet-adapter-phantom";
 import { SolflareWalletAdapter } from "@solana/wallet-adapter-solflare";
-import { clusterApiUrl } from "@solana/web3.js";
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
-import { CLUSTER, RPC_URL } from "@/lib/env";
+import { RPC_URL } from "@/lib/env";
 import { ConfigProvider } from "./ConfigProvider";
 import { PrivateWalletProvider } from "./privacy/PrivateWalletProvider";
 import { SessionProvider } from "./SessionProvider";
@@ -25,7 +24,7 @@ function isRejection(e: WalletError): boolean {
 function Inner({ children }: { children: React.ReactNode }) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
-  const endpoint = useMemo(() => RPC_URL ?? clusterApiUrl(CLUSTER), []);
+  const endpoint = useMemo(() => RPC_URL, []);
   // Backpack and other modern wallets are discovered automatically via Wallet Standard.
   const wallets = useMemo<Adapter[]>(() => [new PhantomWalletAdapter(), new SolflareWalletAdapter(), new LedgerWalletAdapter()], []);
 

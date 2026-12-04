@@ -8,6 +8,15 @@ const nextConfig = {
   // branch + chunk in production bundles). Only "1" enables it; every other build gets the literal "0" and the
   // minifier drops the branch and never emits lib/privacy/testEngine.
   env: { NEXT_PUBLIC_E2E: process.env.NEXT_PUBLIC_E2E === "1" ? "1" : "0" },
+  // Same-origin API: /v1/* and /health are proxied to the Railway API so the session cookie is first-party.
+  async rewrites() {
+    const target = (process.env.API_PROXY_TARGET || "").replace(/\/+$/, "");
+    if (!target) return [];
+    return [
+      { source: "/v1/:path*", destination: `${target}/v1/:path*` },
+      { source: "/health", destination: `${target}/health` },
+    ];
+  },
   images: { remotePatterns: [{ protocol: "https", hostname: "**" }] },
   webpack: (config) => {
     config.resolve.fallback = { ...config.resolve.fallback, fs: false, net: false, tls: false };

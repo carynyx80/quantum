@@ -80,6 +80,22 @@ describe("privacy proxy", () => {
     return { calls, f };
   }
 
+  it("public /v1/rpc: no session needed, same allowlist, key scrubbed, works in paper mode", async () => {
+    const { calls, f } = proxyApp();
+    const l = await liveApp({ HELIUS_API_KEY: API_KEY }, { fetch: f });
+    const rpc = (payload: unknown) => l.t.app.inject({ method: "POST", url: "/v1/rpc", headers: { "content-type": "application/json" }, payload: JSON.stringify(payload) });
+    expect((await rpc({ jsonrpc: "2.0", id: 1, method: "requestAirdrop" })).statusCode).toBe(403);
+    expect((await rpc([{ jsonrpc: "2.0", id: 1, method: "getSlot" }])).statusCode).toBe(400);
+    expect(calls).toHaveLength(0);
+    const ok = await rpc({ jsonrpc: "2.0", id: 1, method: "getBalance", params: ["11111111111111111111111111111111"] });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body).not.toContain(API_KEY);
+    expect(calls).toHaveLength(1);
+    const paper = await makeApp();
+    const pr = await paper.app.inject({ method: "POST", url: "/v1/rpc", headers: { "content-type": "application/json" }, payload: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getHealth" }) });
+    expect(pr.statusCode).toBe(403);
+  });
+
   it("rejects non-allowlisted methods, never echoes the API key, requires a session", async () => {
     const { calls, f } = proxyApp();
     const l = await liveApp({ HELIUS_API_KEY: API_KEY }, { fetch: f });

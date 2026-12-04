@@ -4,6 +4,7 @@
  * GET  /v1/privacy/status (auth) -> PrivacyStatus { wallet, registered, pendingPayouts }
  *      Also releases this wallet's payouts parked as `awaiting_registration` once it is registered.
  * POST /v1/privacy/rpc (auth)    -> JSON-RPC passthrough to Helius Solana RPC (allowlisted methods only)
+ * POST /v1/rpc (public)         -> wallet JSON-RPC passthrough (same allowlist; per-IP limit) for the browser ConnectionProvider
  * GET|POST /v1/privacy/spr/<path> (auth) -> passthrough to Helius /v1/spr/<path> (indexer methods + prover routes)
  *
  * The browser needs RPC + indexer + prover but must never see HELIUS_API_KEY: the key is appended server-side
@@ -97,17 +98,17 @@ export function registerPrivacy(app: FastifyInstance, ctx: Ctx): void {
 
     scope.post("/v1/privacy/rpc", { bodyLimit: RPC_BODY_LIMIT, config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, async (req, reply) => {
       gate(req, limits.rpc);
-      const raw = bodyBytes(req.body);
-      let msg: unknown;
-      try { msg = JSON.parse(raw.toString("utf8")); } catch { throw new HttpError(400, "bad_json", "body must be one JSON-RPC request"); }
-      if (Array.isArray(msg) || !msg || typeof msg !== "object") throw new HttpError(400, "batch_not_allowed", "send one JSON-RPC request per call");
-      const m = msg as { method?: unknown; params?: unknown };
-      if (typeof m.method !== "string" || !RPC_ALLOWLIST.has(m.method)) throw new HttpError(403, "method_not_allowed", "RPC method not allowed by the privacy proxy");
-      if (m.method === "getProgramAccounts") {
-        const prog = Array.isArray(m.params) ? m.params[0] : undefined;
-        if (typeof prog !== "string" || !GPA_PROGRAMS.has(prog)) throw new HttpError(403, "method_not_allowed", "getProgramAccounts is only proxied for privacy-ring programs");
-      }
+      const raw = checkRpc(req.body);
       return forward(ctx, reply, heliusRpcUrl(ctx.config)!, "POST", raw, { "content-type": "application/json" }, TIMEOUT_MS);
+    });
+
+    // Public wallet RPC for the browser (balances, blockhash, send, status polling). Public mainnet RPC rejects browser
+    // origins, and the Helius key must stay server-side, so the web app's ConnectionProvider points here. No session
+    // needed (the wallet connects before sign-in); same method allowlist; per-IP limit; forwards to the first
+    // configured RPC (SOLANA_RPC_URL, else Helius, else the public cluster endpoint, called server-side).
+    scope.post("/v1/rpc", { bodyLimit: RPC_BODY_LIMIT, config: { rateLimit: { max: 240, timeWindow: "1 minute" } } }, async (req, reply) => {
+      const raw = checkRpc(req.body);
+      return forward(ctx, reply, ctx.config.rpcUrls[0]!, "POST", raw, { "content-type": "application/json" }, TIMEOUT_MS);
     });
 
     const spr = async (req: FastifyRequest, reply: FastifyReply) => {
@@ -142,6 +143,21 @@ export function registerPrivacy(app: FastifyInstance, ctx: Ctx): void {
     };
     scope.route({ method: ["GET", "POST"], url: "/v1/privacy/spr/*", bodyLimit: SPR_BODY_LIMIT, config: { rateLimit: { max: 300, timeWindow: "1 minute" } }, handler: spr });
   });
+}
+
+/** one allowlisted JSON-RPC request; returns the raw bytes to forward unchanged */
+function checkRpc(body: unknown): Buffer {
+  const raw = bodyBytes(body);
+  let msg: unknown;
+  try { msg = JSON.parse(raw.toString("utf8")); } catch { throw new HttpError(400, "bad_json", "body must be one JSON-RPC request"); }
+  if (Array.isArray(msg) || !msg || typeof msg !== "object") throw new HttpError(400, "batch_not_allowed", "send one JSON-RPC request per call");
+  const m = msg as { method?: unknown; params?: unknown };
+  if (typeof m.method !== "string" || !RPC_ALLOWLIST.has(m.method)) throw new HttpError(403, "method_not_allowed", "RPC method not allowed by the proxy");
+  if (m.method === "getProgramAccounts") {
+    const prog = Array.isArray(m.params) ? m.params[0] : undefined;
+    if (typeof prog !== "string" || !GPA_PROGRAMS.has(prog)) throw new HttpError(403, "method_not_allowed", "getProgramAccounts is only proxied for privacy-ring programs");
+  }
+  return raw;
 }
 
 function bodyBytes(b: unknown): Buffer {

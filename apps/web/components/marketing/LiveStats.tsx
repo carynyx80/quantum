@@ -1,5 +1,6 @@
 "use client";
 
+import { API_URL } from "@/lib/env";
 import { API, type PlatformStats } from "@qubit/shared";
 import { useEffect, useState } from "react";
 import { SimField } from "./SimField";
@@ -25,7 +26,7 @@ export function LiveStats() {
   const [state, setState] = useState<State>({ kind: "loading" });
 
   useEffect(() => {
-    const base = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+    const base = API_URL;
     if (!base) { setState({ kind: "offline" }); return; }
     let cancelled = false;
     const ctrl = new AbortController();
