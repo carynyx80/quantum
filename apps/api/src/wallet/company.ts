@@ -1,5 +1,6 @@
 import { Keypair, type PublicKey, type Transaction, type VersionedTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
+import nacl from "tweetnacl";
 
 /**
  * THE ONLY module that reads COMPANY_WALLET_SECRET_KEY. The secret is never logged,
@@ -58,6 +59,24 @@ export function signWithCompany<T extends Transaction | VersionedTransaction>(tx
   if ("version" in tx) tx.sign([kp, ...extra]);
   else tx.partialSign(kp, ...extra);
   return tx;
+}
+
+/**
+ * Run `fn` with the company's 32-byte Ed25519 seed (privacy-ring key derivation). The seed is copied
+ * into a scratch buffer that is zeroed when `fn` returns; callers must not retain it.
+ */
+export function withCompanySeed<T>(fn: (seed: Uint8Array) => T): T {
+  const kp = load().kp;
+  if (!kp) throw new Error("company wallet not configured");
+  const seed = Uint8Array.from(kp.secretKey.subarray(0, 32));
+  try { return fn(seed); } finally { seed.fill(0); }
+}
+
+/** Ed25519-sign raw message bytes (a compiled Solana transaction message) with the company key. */
+export function signBytesWithCompany(message: Uint8Array): Uint8Array {
+  const kp = load().kp;
+  if (!kp) throw new Error("company wallet not configured");
+  return nacl.sign.detached(message, kp.secretKey);
 }
 
 /** test hook */

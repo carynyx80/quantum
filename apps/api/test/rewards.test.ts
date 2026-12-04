@@ -25,7 +25,7 @@ describe("$QUBIT rewards", () => {
   it("TOKEN_MINT unset => tier none and zeros (never faked)", async () => {
     const t = await makeApp();
     const u = await signIn(t.app);
-    const r = await t.app.inject({ url: `/v1/rewards/${u.wallet}` });
+    const r = await t.app.inject({ url: `/v1/rewards/${u.wallet}`, cookies: { qubit_session: u.cookie } });
     expect(r.json()).toMatchObject({ tier: "none", qubitBalance: "0", accruedLamports: "0", claimableLamports: "0" });
     expect((await accrueRewards(t.ctx)).distributed).toBe(0n);
   });

@@ -43,7 +43,7 @@ describe("superposition", () => {
     const trades = (await t.app.inject({ url: `/v1/coins/${coin.id}/trades` })).json<{ priceSol: string; isSniper: boolean }[]>();
     expect(trades).toHaveLength(4);
     expect(new Set(trades.map((x) => x.priceSol)).size).toBe(1); // ONE clearing price
-    expect(trades.every((x) => !x.isSniper)).toBe(true);
+    expect((await t.store.listTrades(coin.id)).every((x) => !x.isSniper)).toBe(true);
     const b2 = (await t.app.inject({ url: `/v1/coins/${coin.id}/batch` })).json<{ clearingPriceSol: string; collapsedAt: string }>();
     expect(b2.clearingPriceSol).toBe(trades[0]?.priceSol);
     expect(t.ctx.hub.sent.some((e) => e.type === "batch.collapsed")).toBe(true);

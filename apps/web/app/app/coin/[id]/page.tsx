@@ -97,7 +97,7 @@ export default function CoinPage() {
         <div className="min-w-0 space-y-4">
           {coin.launchType === "superposition" && <SuperpositionPanel coin={coin} config={config} onCollapsed={reload} />}
           {!superposing && <ChartCard coin={coin} />}
-          {!superposing && <TradesFeed coin={coin} simulated={simulated} />}
+          {!superposing && <TradesFeed coin={coin} />}
           <EntangledCard coin={coin} partner={partner.data} />
         </div>
         <div className="space-y-4">

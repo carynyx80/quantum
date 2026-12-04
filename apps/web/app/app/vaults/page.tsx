@@ -217,13 +217,13 @@ function VaultCard({ vault: initial }: { vault: VaultView }) {
 export default function VaultsPage() {
   const { publicKey } = useWallet();
   const { session } = useSession();
-  const wallet = publicKey?.toBase58() ?? session?.wallet ?? null;
-  // Profile lists created coins; each coin's vault is fetched individually.
+  // Profile (owner-only) lists created coins; each coin's vault is fetched individually.
+  const wallet = session?.wallet ?? publicKey?.toBase58() ?? null;
   const { data, error, reload } = useAsync(async () => {
     const prof = await api.profile(wallet ?? "");
     const vaults = await Promise.all(prof.created.map((c) => api.coinVault(c.id)));
     return vaults.filter((v): v is VaultView => v !== null);
-  }, wallet ? `vaults:${wallet}` : null);
+  }, session?.wallet ? `vaults:${session.wallet}` : null);
   const mine = data?.filter((v) => v.owner === wallet) ?? [];
 
   return (

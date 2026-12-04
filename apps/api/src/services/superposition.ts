@@ -5,7 +5,7 @@ import { KeyedMutex } from "../lib/mutex.js";
 import { HttpError, fmtPrice, openString, paperSig, paperSlot, parseLamports } from "../lib/util.js";
 import type { Store } from "../store/store.js";
 import type { BatchRec, CoinRec, CommitRec, IntentRec, PayoutRec } from "../store/types.js";
-import { curveOf, curvePatch, refreshScore, toBatch, toCoin, toTrade } from "./coins.js";
+import { curveOf, curvePatch, refreshScore, toBatch, toCoin, publicTradeEvent } from "./coins.js";
 import { assertNotPaused, effective, liveMoneyStatus } from "./guards.js";
 import {
   assertLiveIntake, insertIntentIdempotent, intentResponse, newIntentRec, paperIntentRec, refundIntent, registerSettler, type SettleResult,
@@ -62,8 +62,8 @@ export async function commit(ctx: Ctx, wallet: string, req: CommitRequest): Prom
   const mine = (await ctx.store.listCommits(req.coinId)).filter((c) => c.wallet === wallet).reduce((a, c) => a + c.lamports, 0n);
 
   if (ctx.config.mode === "live") {
-    assertLiveIntake(ctx);
     pk(wallet);
+    await assertLiveIntake(ctx, wallet);
     if (lamports < ctx.config.minPaymentLamports) throw new HttpError(400, "too_small", `minimum commit is ${ctx.config.minPaymentLamports} lamports`);
     if (mine + lamports > batch!.perWalletCap) throw new HttpError(400, "wallet_cap", `per-wallet cap is ${batch!.perWalletCap} lamports`);
     const rec = newIntentRec(ctx, { kind: "commit", wallet, coinId: req.coinId, payAmount: lamports, payAsset: "sol", minOut: null, idempotencyKey: key });
@@ -152,7 +152,7 @@ export async function collapse(ctx: Ctx, coinId: string): Promise<void> {
     const b = await ctx.store.getBatch(coinId);
     const c = await ctx.store.getCoin(coinId);
     if (b) ctx.hub.broadcast({ type: "batch.collapsed", batch: toBatch(b), mint: result.mint });
-    for (const t of result.trades) ctx.hub.broadcast({ type: "trade", trade: toTrade(t) });
+    for (const t of result.trades) ctx.hub.broadcast(publicTradeEvent(t));
     if (c) ctx.hub.broadcast({ type: "coin.updated", coin: await toCoin(ctx, c) });
     ctx.log.info({ coinId, commits: result.trades.length }, "superposition collapsed");
   });

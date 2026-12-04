@@ -4,6 +4,7 @@ import type { Log } from "./lib/logger.js";
 import type { Rpc } from "./lib/rpc.js";
 import type { Store } from "./store/store.js";
 import type { TxSender } from "./services/txSender.js";
+import type { PrivacyService } from "./services/privacy.js";
 
 export interface ReconStatus {
   healthy: boolean | null; // null = never run
@@ -14,8 +15,10 @@ export interface ReconStatus {
   driftLamports: string | null;
   message: string;
   alerts: { at: string; message: string }[];
-  /** live: per-mint token custody check results */
+  /** live: per-mint token custody check results (onChain = public ATA + company shielded balance) */
   tokens?: { coinId: string; mint: string; onChain: string | null; expected: string; drift: string | null }[];
+  /** live: company custody split between public balances and the privacy-ring shielded balance */
+  shielded?: { solLamports: string | null; publicSolLamports: string | null };
 }
 
 /** $QUBIT balance source. Returns null when unknown (TOKEN_MINT unset or RPC failure) — never guessed. */
@@ -32,6 +35,8 @@ export interface Ctx {
   balances: QubitBalances;
   recon: ReconStatus;
   txSender: TxSender;
+  /** Helius privacy ring (paper: simulated) */
+  privacy: PrivacyService;
   queueKind: "bullmq" | "interval" | "none";
   /** register fire-and-forget work (payout sends, launch pipelines) so tests / shutdown can await it */
   track(p: Promise<unknown>): void;

@@ -27,9 +27,11 @@ describe("misc endpoints", () => {
     expect(pairs[0]?.totalRoutedLamports).toBe("10000000");
     const candlesB = (await t.app.inject({ url: `/v1/coins/${b.coin.id}/candles?res=1m` })).json<unknown[]>();
     expect(candlesB).toHaveLength(1); // the entangled auto-buy is a real (paper) trade
-    const holdersB = (await t.app.inject({ url: `/v1/coins/${b.coin.id}/holders` })).json<{ wallet: string }[]>();
+    // holders are public only as stats; the entangled custody row (A's vault) is server-side data
     const vaultA = (await t.app.inject({ url: `/v1/coins/${a.coin.id}/vault` })).json<{ address: string }>();
-    expect(holdersB.some((h) => h.wallet === vaultA.address)).toBe(true);
+    expect((await t.store.listHolders(b.coin.id)).some((h) => h.wallet === vaultA.address)).toBe(true);
+    const statsB = (await t.app.inject({ url: `/v1/coins/${b.coin.id}/holders` })).json<{ holderCount: number }>();
+    expect(statsB.holderCount).toBeGreaterThanOrEqual(1);
 
     await runRecon(t.ctx);
     expect(t.ctx.recon.healthy).toBe(true);

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { SystemProgram, type ParsedInstruction, type ParsedTransactionWithMeta, type PartiallyDecodedInstruction } from "@solana/web3.js";
+import { type ParsedInstruction, type ParsedTransactionWithMeta, type PartiallyDecodedInstruction } from "@solana/web3.js";
 import bs58 from "bs58";
-import { INTENT_TTL_SEC, memoForIntent, type Intent, type IntentKind, type IntentResponse } from "@qubit/shared";
+import { INTENT_TTL_SEC, type Intent, type IntentKind, type IntentResponse } from "@qubit/shared";
 import type { Ctx } from "../context.js";
 import { KeyedMutex } from "../lib/mutex.js";
 import { HttpError, paperSig } from "../lib/util.js";
@@ -10,15 +10,18 @@ import type { IntentMeta, IntentRec, PayoutRec } from "../store/types.js";
 import { liveIdentityStatus, liveMoneyStatus } from "./guards.js";
 import { A, cr, dr, post } from "./ledger.js";
 import { ensurePayout } from "./rewards.js";
-import { MEMO_PROGRAM, ata, buildSolPaymentTx, buildTokenPaymentTx, pk } from "./solana.js";
+import { verifyConfidentialPayment, type ConfidentialVerification } from "./privacy.js";
+import { MEMO_PROGRAM } from "./solana.js";
 
 /**
- * Two-step payment intents (spec: packages/shared/src/intents.ts).
- *  1. create -> unsigned tx paying the company wallet (+ memo `qubit:v1:<intentId>`)
- *  2. confirm(signature) -> fetch at FINALIZED, verify signer / destination / amount / memo / signature
- *     never used before (DB unique constraint), then settle exactly once (CAS awaiting -> verifying -> settled).
- * Confirmation can come from the user (POST /v1/intents/:id/confirm) or from the indexer watching the
- * company wallet; both race safely.
+ * Two-step payment intents (spec: packages/shared/src/intents.ts + privacy.ts).
+ *  1. create -> intent with payAmount / payAsset (+ mint, payTo); the client builds a CONFIDENTIAL TRANSFER to the
+ *     company shielded address inside the Helius privacy ring (no unsigned tx from the server, no memo).
+ *  2. confirm(signature) -> Solana tx FINALIZED + fee payer signed by the intent wallet, company-decrypted shielded
+ *     events contain exactly one inbound transfer of payAmount of the right asset, signature never used before
+ *     (DB unique constraint), then settle exactly once (CAS awaiting -> verifying -> settled).
+ * Confirmation can come from the user (POST /v1/intents/:id/confirm) or from the shielded inbound scanner
+ * (indexer.scanShieldedInbound); both race safely.
  */
 
 /** A payment whose block time is later than expiresAt + this grace is "late" and is refunded. */
@@ -38,10 +41,11 @@ const settlers = new Map<IntentKind, Settler>();
 /** each domain module registers the settler for its intent kind (avoids import cycles) */
 export const registerSettler = (kind: IntentKind, fn: Settler): void => { settlers.set(kind, fn); };
 
-export const toIntent = (r: IntentRec): Intent => ({
+export const toIntent = (r: IntentRec, payTo: string | null = null): Intent => ({
   id: r.id, kind: r.kind, wallet: r.wallet, coinId: r.coinId, payAmount: r.payAmount.toString(), payAsset: r.payAsset,
   minOut: r.minOut?.toString() ?? null, status: r.status, paymentSignature: r.paymentSignature,
   settlementSignatures: r.settlementSignatures, expiresAt: r.expiresAt.toISOString(), error: r.error,
+  mint: r.meta.mint ?? null, payTo,
 });
 
 export interface NewIntent {
@@ -85,35 +89,36 @@ export async function insertIntentIdempotent(s: Store, r: IntentRec): Promise<{ 
   }
 }
 
-/** the unsigned payment tx for an intent (fresh blockhash). Buys also create the buyer's ATA (buyer pays its rent). */
-export async function buildIntentTx(ctx: Ctx, r: IntentRec): Promise<string> {
-  const memo = memoForIntent(r.id);
-  if (r.payAsset === "sol") return buildSolPaymentTx(ctx, r.wallet, r.payAmount, memo, r.kind === "buy" ? r.meta.mint ?? null : null);
-  if (!r.meta.mint) throw new HttpError(500, "corrupt", "token intent without mint");
-  return buildTokenPaymentTx(ctx, r.wallet, r.meta.mint, r.payAmount, memo);
-}
-
-/** IntentResponse; live + still payable => includes a freshly built unsigned tx */
+/**
+ * IntentResponse. Live: NO unsignedTx — the client builds + proves the CONFIDENTIAL TRANSFER of `payAmount`
+ * (`payAsset`: SOL, or `mint` tokens for sells) to `payTo` (the company shielded address) itself.
+ * Extra intent fields beyond the shared Intent type: `mint` (coin mint, null while hidden) and `payTo`.
+ */
 export async function intentResponse(ctx: Ctx, r: IntentRec): Promise<IntentResponse> {
   if (ctx.config.mode === "paper") return { intent: toIntent(r), simulated: true };
-  const payable = r.status === "awaiting_payment" && ctx.now() < r.expiresAt;
-  return { intent: toIntent(r), ...(payable ? { unsignedTx: await buildIntentTx(ctx, r) } : {}), simulated: false };
+  const intent = toIntent(r, ctx.privacy.companyShieldedAddress);
+  return { intent, simulated: false };
 }
 
-/** live intake guard: never accept a user's money unless we could also pay it out */
-export function assertLiveIntake(ctx: Ctx): void {
+/**
+ * Live intake guard: never accept a user's money unless we could also pay it out, the privacy ring is up
+ * (503 privacy_unavailable — there is no public fallback) and the payer has a registered private wallet
+ * (409 privacy_not_registered: the client registers first).
+ */
+export async function assertLiveIntake(ctx: Ctx, wallet: string): Promise<void> {
+  const backend = ctx.privacy.requireReceiving();
   const st = liveMoneyStatus(ctx);
   if (!st.ok) throw new HttpError(503, "live_refused", `live mode refused: ${st.reason}`);
+  let key: string | null;
+  try { key = await backend.registeredViewingKey(wallet); } catch { throw new HttpError(503, "privacy_unavailable", "privacy registry lookup failed; retry"); }
+  if (!key) throw new HttpError(409, "privacy_not_registered", "register your private wallet before paying (all QUBIT payments are private)");
 }
 
 // ---------------- verification ----------------
-export type Verification =
-  | { ok: true; slot: number; blockTime: number | null }
-  | { ok: false; transient: boolean; reason: string };
+export type Verification = ConfidentialVerification;
 
 type AnyIx = ParsedInstruction | PartiallyDecodedInstruction;
 const isParsed = (ix: AnyIx): ix is ParsedInstruction => "parsed" in ix;
-interface TransferInfo { source?: string; destination?: string; lamports?: number | string; authority?: string; mint?: string; tokenAmount?: { amount?: string; decimals?: number } }
 
 export function memosOf(tx: ParsedTransactionWithMeta): string[] {
   const out: string[] = [];
@@ -125,49 +130,9 @@ export function memosOf(tx: ParsedTransactionWithMeta): string[] {
   return out;
 }
 
-/** Verify the payment tx for an intent at FINALIZED. Pure read: no state changes. */
+/** Verify the CONFIDENTIAL payment for an intent at FINALIZED (privacy.ts). Pure read: no state changes. */
 export async function verifyPayment(ctx: Ctx, r: IntentRec, signature: string): Promise<Verification> {
-  let tx: ParsedTransactionWithMeta | null;
-  try { tx = await ctx.rpc.getParsedTransaction(signature); } catch { return { ok: false, transient: true, reason: "RPC unavailable" }; }
-  if (!tx) return { ok: false, transient: true, reason: "transaction not found at finalized commitment (yet)" };
-  if (!tx.meta) return { ok: false, transient: true, reason: "transaction meta unavailable" };
-  if (tx.meta.err) return { ok: false, transient: false, reason: "transaction failed on-chain" };
-  const keys = tx.transaction.message.accountKeys;
-  const payer = keys[0];
-  if (!payer || payer.pubkey.toBase58() !== r.wallet || !payer.signer) return { ok: false, transient: false, reason: "fee payer / signer is not the intent wallet" };
-  if (!memosOf(tx).includes(memoForIntent(r.id))) return { ok: false, transient: false, reason: "memo does not match this intent" };
-  const company = ctx.config.companyWalletAddress;
-  const ixs = (tx.transaction.message.instructions as AnyIx[]).filter(isParsed);
-  const idx = (addr: string) => keys.findIndex((k) => k.pubkey.toBase58() === addr);
-
-  if (r.payAsset === "sol") {
-    const toCompany = ixs.filter((ix) => ix.programId.equals(SystemProgram.programId) && (ix.parsed as { type?: string })?.type === "transfer"
-      && ((ix.parsed as { info?: TransferInfo }).info?.destination === company));
-    if (toCompany.length !== 1) return { ok: false, transient: false, reason: "expected exactly one SOL transfer to the company wallet" };
-    const info = (toCompany[0]!.parsed as { info: TransferInfo }).info;
-    if (info.source !== r.wallet) return { ok: false, transient: false, reason: "SOL transfer source is not the intent wallet" };
-    if (BigInt(info.lamports ?? -1) !== r.payAmount) return { ok: false, transient: false, reason: `amount mismatch: expected ${r.payAmount} lamports` };
-    const ci = idx(company);
-    const delta = ci >= 0 ? BigInt(tx.meta.postBalances[ci] ?? 0) - BigInt(tx.meta.preBalances[ci] ?? 0) : -1n;
-    if (delta < r.payAmount) return { ok: false, transient: false, reason: "company wallet balance did not increase by the paid amount" };
-  } else {
-    const mint = r.meta.mint;
-    if (!mint) return { ok: false, transient: false, reason: "intent has no mint" };
-    const companyAta = ata(pk(mint, "mint"), pk(company, "company_wallet")).toBase58();
-    const userAta = ata(pk(mint, "mint"), pk(r.wallet)).toBase58();
-    const toCompany = ixs.filter((ix) => (ix.program === "spl-token") && ((ix.parsed as { info?: TransferInfo }).info?.destination === companyAta));
-    if (toCompany.length !== 1) return { ok: false, transient: false, reason: "expected exactly one token transfer to the company token account" };
-    const p = toCompany[0]!.parsed as { type?: string; info: TransferInfo };
-    if (p.type !== "transferChecked") return { ok: false, transient: false, reason: "token transfer must be transferChecked" };
-    if (p.info.mint !== mint) return { ok: false, transient: false, reason: "wrong mint" };
-    if (p.info.authority !== r.wallet) return { ok: false, transient: false, reason: "token transfer authority is not the intent wallet" };
-    if (p.info.source !== userAta) return { ok: false, transient: false, reason: "token transfer must come from the wallet's associated token account" };
-    if (BigInt(p.info.tokenAmount?.amount ?? "-1") !== r.payAmount) return { ok: false, transient: false, reason: `amount mismatch: expected ${r.payAmount} base units` };
-    const ai = idx(companyAta);
-    const bal = (arr: typeof tx.meta.postTokenBalances) => BigInt(arr?.find((b) => b.accountIndex === ai && b.mint === mint)?.uiTokenAmount.amount ?? "0");
-    if (ai < 0 || bal(tx.meta.postTokenBalances) - bal(tx.meta.preTokenBalances) < r.payAmount) return { ok: false, transient: false, reason: "company token balance did not increase by the paid amount" };
-  }
-  return { ok: true, slot: tx.slot, blockTime: tx.blockTime ?? null };
+  return verifyConfidentialPayment(ctx, { wallet: r.wallet, payAmount: r.payAmount, payAsset: r.payAsset, mint: r.meta.mint ?? null }, signature);
 }
 
 // ---------------- confirmation & settlement ----------------
@@ -199,11 +164,12 @@ export async function confirmIntent(ctx: Ctx, id: string, signature: string, o: 
     if (other && other.id !== id) throw new HttpError(409, "signature_reused", "this transaction already settled another intent");
     const st = liveIdentityStatus(ctx);
     if (!st.ok) throw new HttpError(503, "live_refused", `live mode refused: ${st.reason}`);
+    ctx.privacy.require();
 
     const v = await verifyPayment(ctx, r, signature);
     if (!v.ok) {
       if (v.transient) throw new HttpError(409, "not_finalized", v.reason);
-      if (o.source === "indexer") ctx.alert(`payment ${signature} carries memo for intent ${id} but failed verification: ${v.reason}`);
+      if (o.source === "indexer") ctx.alert(`private payment ${signature} matched intent ${id} but failed verification: ${v.reason}`);
       throw new HttpError(400, "payment_invalid", v.reason);
     }
     const paidAtMs = v.blockTime !== null ? v.blockTime * 1000 : ctx.now().getTime();

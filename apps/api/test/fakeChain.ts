@@ -5,8 +5,27 @@ import bs58 from "bs58";
 import { MEMO_PROGRAM_ID, TOKEN_TOTAL_SUPPLY, memoForIntent, type Intent } from "@qubit/shared";
 import type { Ctx } from "../src/context.js";
 import { ata } from "../src/services/solana.js";
+import type { TxInfo } from "../src/lib/rpc.js";
+import { FakeRing, RING_SOL, isRingRaw, ringRawSig } from "./fakeRing.js";
 
 export const fakeSig = () => bs58.encode(randomBytes(64));
+
+export interface PrivatePayOpts {
+  from?: string;          // fee payer / signer (default intent wallet)
+  signed?: boolean;       // fee payer signature valid (default true)
+  amount?: bigint;        // default intent.payAmount
+  asset?: string;         // RING_SOL or mint (default from intent)
+  direction?: "inbound" | "outbound" | "selfTransfer";
+  kind?: string;          // default privateTransfer
+  /** counterparty viewing key disclosed on the decrypted row (default: none, like SDK 0.9.0-alpha inbound rows) */
+  counterparty?: string | null;
+  failed?: boolean;
+  /** not finalized yet: the RPC does not return it */
+  pending?: boolean;
+  /** no shielded event (a plain public tx) */
+  noShieldedEvent?: boolean;
+  blockTime?: number;
+}
 
 export interface PayOpts {
   from?: string;          // fee payer / signer (default intent wallet)
@@ -28,12 +47,32 @@ export class FakeChain {
   revoked = false;
   companySol = 1_000_000_000_000n;
   companyTokens = TOKEN_TOTAL_SUPPLY;
-  constructor(public ctx: Ctx, public company: string) {
+  /** private (v1) txs: only TxInfo is available, like the real RPC */
+  ringTxs = new Map<string, TxInfo>();
+  ringSent: string[] = [];
+  tokenBalances = new Map<string, bigint>();
+  constructor(public ctx: Ctx, public company: string, public ring: FakeRing | null = null) {
     const self = this;
+    if (ring) ring.onDeposit = (asset, amount) => {
+      if (asset === RING_SOL) self.companySol -= amount;
+      else self.tokenBalances.set(asset, (self.tokenBalances.get(asset) ?? TOKEN_TOTAL_SUPPLY) - amount);
+    };
     Object.assign(ctx.rpc, {
       async getParsedTransaction(sig: string) { return self.txs.get(sig) ?? null; },
+      async getTxInfo(sig: string): Promise<TxInfo | null> {
+        const r = self.ringTxs.get(sig);
+        if (r) return r;
+        const t = self.txs.get(sig);
+        if (!t || !t.meta) return null;
+        const keys = t.transaction.message.accountKeys;
+        return {
+          slot: t.slot, blockTime: t.blockTime ?? null, err: t.meta.err, feePayer: keys[0]!.pubkey.toBase58(), feePayerSigned: keys[0]!.signer,
+          accountKeys: keys.map((k) => k.pubkey.toBase58()), preBalances: t.meta.preBalances, postBalances: t.meta.postBalances,
+        };
+      },
       async latestBlockhash() { return { blockhash: Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: 100 }; },
       async sendRaw(raw: Buffer) {
+        if (isRingRaw(raw)) { const sig = ringRawSig(raw); self.ringSent.push(sig); return sig; }
         const tx = Transaction.from(raw);
         const sig = bs58.encode(tx.signature!);
         self.sent.push({ sig, tx });
@@ -48,15 +87,42 @@ export class FakeChain {
         return self.revoked ? { mintAuthority: null, freezeAuthority: null, supply: TOKEN_TOTAL_SUPPLY.toString() } : { mintAuthority: company, freezeAuthority: company, supply: TOKEN_TOTAL_SUPPLY.toString() };
       },
       async getBalance() { return self.companySol; },
-      async tokenBalance() { return self.companyTokens; },
+      async tokenBalance(_owner: string, mint: string) { return self.ring ? self.tokenBalances.get(mint) ?? TOKEN_TOTAL_SUPPLY : self.companyTokens; },
       async signaturesForAddress() { return [...self.txs.keys()].reverse().map((signature) => ({ signature, slot: 1, err: null, blockTime: null })); },
     });
   }
 
   private nowSec() { return Math.floor(this.ctx.now().getTime() / 1000); }
 
-  /** fabricate a finalized SOL payment for an intent */
-  pay(intent: Intent, o: PayOpts = {}): string {
+  /**
+   * fabricate a CONFIDENTIAL payment for an intent: a finalized v1 tx (fee payer = payer) whose company-decrypted
+   * shielded events contain one inbound private transfer (unless overridden). Credits the company ring balance.
+   */
+  pay(intent: Intent, o: PrivatePayOpts = {}): string {
+    if (!this.ring) throw new Error("FakeChain.pay needs a FakeRing (use payPublic for public transfers)");
+    const sig = fakeSig();
+    const from = o.from ?? intent.wallet;
+    const mint = (intent as Intent & { mint?: string | null }).mint ?? null;
+    const asset = o.asset ?? (intent.payAsset === "sol" ? RING_SOL : mint ?? "");
+    const amount = o.amount ?? BigInt(intent.payAmount);
+    if (!o.pending) {
+      this.ringTxs.set(sig, {
+        slot: 2000, blockTime: o.blockTime ?? this.nowSec(), err: o.failed ? { InstructionError: [0, "Custom"] } : null,
+        feePayer: from, feePayerSigned: o.signed ?? true, accountKeys: [from], preBalances: [1e10], postBalances: [1e10 - 5000],
+      });
+    }
+    if (!o.noShieldedEvent) {
+      const direction = o.direction ?? "inbound";
+      this.ring.events.set(sig, [{
+        signature: sig, slot: 2000, kind: o.kind ?? "privateTransfer", direction, asset, amount, counterpartyViewingKey: o.counterparty === undefined ? null : o.counterparty,
+      }]);
+      if (direction === "inbound" && !o.failed) this.ring.credit(asset, amount);
+    }
+    return sig;
+  }
+
+  /** fabricate a finalized PUBLIC SOL transfer + memo (the pre-privacy flow; must never settle an intent) */
+  payPublic(intent: Intent, o: PayOpts = {}): string {
     const sig = fakeSig();
     const from = o.from ?? intent.wallet;
     const to = o.to ?? this.company;

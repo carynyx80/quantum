@@ -14,6 +14,7 @@ import {
 import { LiveStats } from "@/components/marketing/LiveStats";
 import { Token } from "@/components/marketing/Token";
 import { Faq } from "@/components/marketing/Faq";
+import { Privacy } from "@/components/marketing/Privacy";
 import { Footer } from "@/components/marketing/Footer";
 
 export default function HomePage() {
@@ -82,6 +83,8 @@ export default function HomePage() {
           >
             <Stage label="Quantum score gauge"><ScoreVisual /></Stage>
           </Section>
+
+          <Privacy />
 
           <section id="versus" aria-labelledby="versus-title" className="scroll-mt-24 border-t border-fg/[0.06] px-5 py-24 sm:px-8 md:py-32">
             <div className="mx-auto max-w-6xl">

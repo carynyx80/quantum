@@ -35,6 +35,7 @@ export default defineConfig({
       NEXT_PUBLIC_SOLANA_CLUSTER: "devnet",
       NEXT_TELEMETRY_DISABLED: "1",
       NEXT_DIST_DIR: ".next-e2e",
+      NEXT_PUBLIC_E2E: "1",
     },
   },
 });

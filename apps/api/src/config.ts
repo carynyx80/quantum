@@ -3,8 +3,9 @@ import { DEFAULT_VAULT_TIMELOCK_SEC, DEFAULT_WINDOW_MAX_SEC, DEFAULT_WINDOW_MIN_
 
 /**
  * Typed configuration. NOTE: COMPANY_WALLET_SECRET_KEY is deliberately NOT part of this schema;
- * the company secret is read only in src/wallet/company.ts. HELIUS_API_KEY only ever appears inside
- * rpcUrls, which are redacted by redactedConfig() and never returned by any route.
+ * the company secret is read only in src/wallet/company.ts. HELIUS_API_KEY is server-only: it appears in rpcUrls
+ * and heliusApiKey (both redacted by redactedConfig()), and in URLs built by heliusRpcUrl/heliusSprUrl, which are
+ * used only for server-side fetches (privacy SDK + /v1/privacy proxy) and never returned by any route.
  */
 export const DEFAULT_COMPANY_WALLET = "DDhVBh8HSwvYmCmXRowowUdDLcCc5vA9BM3GJMR3hm1j";
 const sol = (d: number, positive = false) =>
@@ -86,6 +87,8 @@ export interface AppConfig {
   cluster: "devnet" | "mainnet-beta";
   rpcUrls: string[];
   heliusWebhookSecret: string | null;
+  /** server-only; used by the privacy service + /v1/privacy proxy. Never logged / returned. */
+  heliusApiKey: string | null;
   databaseUrl: string | null;
   redisUrl: string | null;
   companyWalletAddress: string;
@@ -126,6 +129,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     cluster: c.SOLANA_CLUSTER,
     rpcUrls: [...new Set(rpcUrls)],
     heliusWebhookSecret: c.HELIUS_WEBHOOK_SECRET,
+    heliusApiKey: c.HELIUS_API_KEY,
     databaseUrl: c.DATABASE_URL,
     redisUrl: c.REDIS_URL,
     companyWalletAddress: c.COMPANY_WALLET_ADDRESS,
@@ -166,7 +170,21 @@ export function redactedConfig(c: AppConfig): Record<string, unknown> {
     sessionSecret: "***",
     pinataJwt: c.pinataJwt ? "***" : null,
     heliusWebhookSecret: c.heliusWebhookSecret ? "***" : null,
+    heliusApiKey: c.heliusApiKey ? "***" : null,
   };
+}
+
+/** Helius RPC root for the configured cluster (server-side only: carries the API key). */
+export function heliusRpcUrl(c: AppConfig): string | null {
+  if (!c.heliusApiKey) return null;
+  return `https://${c.cluster === "devnet" ? "devnet" : "mainnet"}.helius-rpc.com/?api-key=${encodeURIComponent(c.heliusApiKey)}`;
+}
+/** Helius SPR gateway (indexer + prover) URL for `path` below /v1/spr (server-side only). */
+export function heliusSprUrl(c: AppConfig, path: string, query = ""): string | null {
+  if (!c.heliusApiKey) return null;
+  const q = new URLSearchParams(query);
+  q.set("api-key", c.heliusApiKey);
+  return `https://${c.cluster === "devnet" ? "devnet" : "mainnet"}.helius-rpc.com/v1/spr/${path}?${q.toString()}`;
 }
 
 /** Strip credentials (api keys, user:pass, tokens in query) from an RPC URL before logging. */

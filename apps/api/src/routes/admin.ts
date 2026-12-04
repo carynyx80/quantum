@@ -60,7 +60,7 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx): void {
   app.get("/v1/admin/intents", async (req) => {
     requireAdmin(ctx, req);
     const { status } = z.object({ status: z.enum(["awaiting_payment", "verifying", "settled", "expired", "refunded", "failed"]).optional() }).parse(req.query);
-    return (await ctx.store.listIntents(status ? { status: [status] } : {})).slice(-500).map(toIntent);
+    return (await ctx.store.listIntents(status ? { status: [status] } : {})).slice(-500).map((r) => toIntent(r, ctx.privacy.companyShieldedAddress));
   });
   app.get("/v1/admin/tx-sender", async (req) => { requireAdmin(ctx, req); return { ...ctx.txSender.health(), liveMoney: liveMoneyStatus(ctx) }; });
   app.post("/v1/admin/faucet", async (req) => {

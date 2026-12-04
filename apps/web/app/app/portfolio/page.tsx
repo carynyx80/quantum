@@ -5,9 +5,10 @@ import Link from "next/link";
 import { CoinCard, CoinImage } from "@/components/app/CoinCard";
 import { VaultSummary, WithdrawalRow } from "@/components/app/coin/VaultPanel";
 import { useConfig } from "@/components/app/ConfigProvider";
+import { PrivateWalletCard } from "@/components/app/privacy/PrivateWalletCard";
 import { useSession } from "@/components/app/SessionProvider";
 import { Card, Empty, ErrorState, NeedWallet, PageHeader, SectionTitle, Skeleton, Stat, TxLink } from "@/components/app/ui";
-import { api, type Profile, type VaultView } from "@/lib/api";
+import { api, ApiError, type Profile, type VaultView } from "@/lib/api";
 import { formatTokens, lamportsToSol, shortAddr, timeAgo } from "@/lib/format";
 import { useAsync, useNow } from "@/lib/hooks";
 
@@ -32,8 +33,11 @@ export default function PortfolioPage() {
   const { publicKey } = useWallet();
   const { session } = useSession();
   const { config } = useConfig();
-  const wallet = publicKey?.toBase58() ?? session?.wallet ?? null;
+  // Profiles are owner-only: only the signed-in wallet's own portfolio is ever requested.
+  const wallet = session?.wallet ?? null;
+  const connected = publicKey?.toBase58() ?? null;
   const { data, error, reload } = useAsync(() => loadPortfolio(wallet ?? ""), wallet ? `portfolio:${wallet}` : null);
+  const forbidden = error instanceof ApiError && (error.status === 403 || error.status === 401);
   const now = useNow(1000);
   const simulated = config?.mode !== "live";
 
@@ -41,13 +45,24 @@ export default function PortfolioPage() {
     <div>
       <PageHeader title="Portfolio" subtitle={wallet ? `Wallet ${shortAddr(wallet, 6)}` : undefined} />
       {!wallet ? (
-        <NeedWallet what="see your coins, holdings, vaults and rewards" />
+        connected ? (
+          <Empty title="Sign in to view" body="Portfolios are private: only the signed-in owner can see one. Sign the login message from the wallet menu." />
+        ) : (
+          <NeedWallet what="see your coins, holdings, vaults and rewards" />
+        )
+      ) : forbidden ? (
+        <Empty title="Private" body="This portfolio is only visible to its signed-in owner." />
       ) : error ? (
         <ErrorState error={error} onRetry={reload} />
       ) : !data ? (
         <div className="grid gap-4 md:grid-cols-2">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-[180px] rounded-2xl" />)}</div>
       ) : (
         <div className="space-y-6">
+          <PrivateWalletCard
+            assets={Object.values(data.coins)
+              .filter((c) => c.mint)
+              .map((c) => ({ mint: c.mint, label: `$${c.ticker}` }))}
+          />
           <Card>
             <SectionTitle right={<Link href="/app/rewards" className="text-xs underline underline-offset-2">Rewards</Link>}>Rewards earned</SectionTitle>
             {data.rewards ? (
@@ -63,7 +78,7 @@ export default function PortfolioPage() {
           </Card>
 
           <section>
-            <SectionTitle>Holdings</SectionTitle>
+            <SectionTitle right={<span className="text-[10px] uppercase tracking-widest text-ash">Only you can see this</span>}>Holdings</SectionTitle>
             {data.profile.holdings.length === 0 ? (
               <Empty title="No holdings" body="Coins you buy or receive from superposition fills show up here." />
             ) : (
@@ -109,6 +124,7 @@ export default function PortfolioPage() {
 
           <section>
             <SectionTitle right={<Link href="/app/vaults" className="text-xs underline underline-offset-2">Manage vaults</Link>}>Vaults &amp; pending withdrawals</SectionTitle>
+            <p className="mb-3 text-xs text-ash">Pending dev-vault withdrawals stay public with amounts on purpose: holders must see a dev sell coming before the timelock ends (anti-rug).</p>
             {data.vaults.length === 0 ? (
               <p className="text-sm text-ash">No vaults.</p>
             ) : (

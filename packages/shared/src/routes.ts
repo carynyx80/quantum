@@ -10,9 +10,9 @@ export const API = {
   upload: "/v1/upload",                   // POST multipart image + json metadata -> {imageUrl, metadataUri}
   coins: "/v1/coins",                     // GET ?tab=superposing|new|trending|score|entangled|migrated&q=&minScore=&cursor=
   coin: (id: string) => `/v1/coins/${id}`,
-  coinTrades: (id: string) => `/v1/coins/${id}/trades`,
+  coinTrades: (id: string) => `/v1/coins/${id}/trades`, // -> PublicTrade[] (no wallets)
   coinCandles: (id: string) => `/v1/coins/${id}/candles`, // ?res=1m|5m|1h
-  coinHolders: (id: string) => `/v1/coins/${id}/holders`,
+  coinHolders: (id: string) => `/v1/coins/${id}/holders`, // -> HolderStats (no wallets)
   coinVault: (id: string) => `/v1/coins/${id}/vault`,
   coinBatch: (id: string) => `/v1/coins/${id}/batch`,
   cloneCheck: "/v1/clones/check",         // GET ?ticker=&name=
@@ -28,7 +28,10 @@ export const API = {
   vaultRequest: (coinId: string) => `/v1/vaults/${coinId}/withdrawals`, // POST {amount, asset, wotsSignature(hex), nextPubkeyHash}
   vaultCancel: (coinId: string, wid: string) => `/v1/vaults/${coinId}/withdrawals/${wid}/cancel`,
   vaultExecute: (coinId: string, wid: string) => `/v1/vaults/${coinId}/withdrawals/${wid}/execute`,
-  profile: (wallet: string) => `/v1/profiles/${wallet}`,
+  profile: (wallet: string) => `/v1/profiles/${wallet}`, // owner-only (session wallet must match)
+  privacyStatus: "/v1/privacy/status",     // GET (auth) -> PrivacyStatus
+  privacyRpc: "/v1/privacy/rpc",           // POST JSON-RPC proxy to Helius (allowlisted methods, rate-limited)
+  privacySpr: (method: string) => `/v1/privacy/spr/${method}`, // proxy to Helius /v1/spr/{method} (indexer + prover)
   rewards: (wallet: string) => `/v1/rewards/${wallet}`,
   rewardsClaim: "/v1/rewards/claim",      // POST {idempotencyKey}
   admin: {

@@ -60,11 +60,13 @@ export function liveIdentityStatus(ctx: Ctx): { ok: boolean; reason: string } {
 
 /**
  * Live-money guard: real value may move into or out of the company wallet ONLY when the live identity
- * holds AND the last reconciliation was healthy.
+ * holds AND the privacy ring is available (all payments/payouts are private, no public fallback) AND the last
+ * reconciliation was healthy.
  */
 export function liveMoneyStatus(ctx: Ctx): { ok: boolean; reason: string } {
   const id = liveIdentityStatus(ctx);
   if (!id.ok) return id;
+  if (!ctx.privacy.available) return { ok: false, reason: `private payments unavailable: ${ctx.privacy.unavailableReason ?? "not initialized"}` };
   if (ctx.recon.healthy !== true) return { ok: false, reason: "reconciliation not healthy" };
   return { ok: true, reason: "ok" };
 }

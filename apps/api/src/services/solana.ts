@@ -10,16 +10,13 @@ import type { Ctx } from "../context.js";
 import { HttpError } from "../lib/util.js";
 
 /**
- * Plain Solana building blocks for the OFF-CHAIN CUSTODIAL mode. There is no custom program:
- * users pay the company wallet with System / SPL-token transfers + an SPL Memo, and the company
- * wallet creates mints (SPL + Metaplex metadata), revokes authorities and sends payouts.
+ * Plain Solana building blocks for the OFF-CHAIN CUSTODIAL mode. There is no custom program: the company
+ * wallet creates mints (SPL + Metaplex metadata) and revokes authorities. Payments and payouts move privately
+ * through the Helius privacy ring (services/privacy.ts), never as public transfers.
  */
 export const METADATA_PROGRAM_ID = new PublicKey("metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s");
 export const MEMO_PROGRAM = new PublicKey(MEMO_PROGRAM_ID);
 
-/** user payment tx: transfer + memo (+ idempotent ATA create on buys) */
-export const USER_CU_LIMIT = 80_000;
-export const USER_PRIORITY_MICROLAMPORTS = 50_000;
 /** company-side txs */
 export const COMPANY_CU_LIMIT = 200_000;
 export const COMPANY_PRIORITY_MICROLAMPORTS = 100_000;
@@ -148,50 +145,5 @@ export function revokeIxs(company: PublicKey, mint: PublicKey, which: { mint: bo
   return out;
 }
 
-export function solPayoutIxs(company: PublicKey, to: PublicKey, lamports: bigint): TransactionInstruction[] {
-  return [SystemProgram.transfer({ fromPubkey: company, toPubkey: to, lamports })];
-}
-
-/** token payout from the company ATA; creates the recipient ATA if missing (company pays rent) */
-export function tokenPayoutIxs(company: PublicKey, to: PublicKey, mint: PublicKey, amount: bigint): TransactionInstruction[] {
-  const dest = ata(mint, to);
-  return [
-    createAssociatedTokenAccountIdempotentInstruction(company, dest, to, mint),
-    createTransferCheckedInstruction(ata(mint, company), mint, dest, company, amount, TOKEN_DECIMALS),
-  ];
-}
-
-// ---------- user payment txs (unsigned; fee payer = the user's wallet) ----------
-async function blockhash(ctx: Ctx): Promise<string> {
-  try {
-    return (await ctx.rpc.latestBlockhash()).blockhash;
-  } catch {
-    throw new HttpError(503, "rpc_unavailable", "RPC unavailable; cannot build transaction");
-  }
-}
-
-const userTx = (payer: PublicKey, bh: string) => new Transaction({ feePayer: payer, recentBlockhash: bh })
-  .add(ComputeBudgetProgram.setComputeUnitLimit({ units: USER_CU_LIMIT }))
-  .add(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: USER_PRIORITY_MICROLAMPORTS }));
-const ser = (t: Transaction) => t.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64");
-
-/** SOL payment: [budget] [idempotent ATA create for `ataMint` (buyer pays its own rent)] transfer(lamports -> company) memo */
-export async function buildSolPaymentTx(ctx: Ctx, payer: string, lamports: bigint, memo: string, ataMint?: string | null): Promise<string> {
-  const p = pk(payer);
-  const company = companyKey(ctx);
-  const t = userTx(p, await blockhash(ctx));
-  if (ataMint) { const m = pk(ataMint, "mint"); t.add(createAssociatedTokenAccountIdempotentInstruction(p, ata(m, p), p, m)); }
-  t.add(SystemProgram.transfer({ fromPubkey: p, toPubkey: company, lamports })).add(memoIx(memo, p));
-  return ser(t);
-}
-
-/** token payment: [budget] transferChecked(user ATA -> company ATA, amount) memo */
-export async function buildTokenPaymentTx(ctx: Ctx, payer: string, mintStr: string, amount: bigint, memo: string): Promise<string> {
-  const p = pk(payer);
-  const mint = pk(mintStr, "mint");
-  const company = companyKey(ctx);
-  const t = userTx(p, await blockhash(ctx))
-    .add(createTransferCheckedInstruction(ata(mint, p), mint, ata(mint, company), p, amount, TOKEN_DECIMALS))
-    .add(memoIx(memo, p));
-  return ser(t);
-}
+// NOTE: there are deliberately NO public SOL/SPL payout or user-payment builders any more. Every payment into the
+// company and every payout out of it is a confidential transfer inside the Helius privacy ring (services/privacy.ts).

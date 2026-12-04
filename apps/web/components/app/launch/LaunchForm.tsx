@@ -16,12 +16,16 @@ import { api, ApiError, errorMessage, isAbort, type UploadResponse } from "@/lib
 import { downloadJson, keyfileName, randomBytes, sha256Hex, uuid, type VaultKeyfile } from "@/lib/crypto";
 import { formatMinutes, lamportsToSol, shortAddr, solToLamports } from "@/lib/format";
 import { storage, useDebounced } from "@/lib/hooks";
-import { EST_BASE_FEE_LAMPORTS, estPriorityFeeLamports, signAndSend, waitForConfirmation } from "@/lib/tx";
+import { privacyErrorMessage } from "@/lib/privacy/errors";
+import { WalletBridgeError } from "@/lib/privacy/walletBridge";
+import { EST_BASE_FEE_LAMPORTS, estPriorityFeeLamports } from "@/lib/tx";
 import { useWsEvents } from "@/lib/ws";
 import { CoinImage } from "../CoinCard";
 import { useConfig } from "../ConfigProvider";
 import { CompanyWalletLink, CustodialNotice } from "../Custodial";
 import { IconAlert, IconCheck, IconDownload, IconEntangled, IconUpload } from "../Icons";
+import { PrivateWalletRequired } from "../privacy/PrivateWalletRequired";
+import { PrivacyCancelled, usePrivateWallet } from "../privacy/PrivateWalletProvider";
 import { useSession } from "../SessionProvider";
 import { useWalletModal } from "../WalletProviders";
 import { AccountLink, Badge, Card, CloneBadge, ErrorState, ScoreBadge, SectionTitle } from "../ui";
@@ -29,7 +33,7 @@ import { ImageCropper } from "./ImageCropper";
 import { LIVE_STEP_LABEL, LIVE_STEP_ORDER, LaunchStepper, STEP_ORDER } from "./LaunchStepper";
 
 const DRAFT_KEY = "qubit.launch.draft.v1";
-/** Custodial live mode: the user signs exactly one payment tx; mint/metadata/rent are paid by the company wallet. */
+/** Custodial live mode: the user makes exactly one PRIVATE payment; mint/metadata/rent are paid by the company wallet. */
 const CHAIN_TX_COUNT = 1;
 /** Mainnet safety buffer on top of launch fee + dev buy (network + priority fees, headroom). */
 const FEE_BUFFER_LAMPORTS = 10_000_000n;
@@ -72,6 +76,9 @@ export function LaunchForm() {
   const { setOpen } = useWalletModal();
   const wallet = useWallet();
   const { connection } = useConnection();
+  const pw = usePrivateWallet();
+  const privateReady = pw.ready && !pw.unavailableReason;
+  const [payNote, setPayNote] = useState<string | null>(null);
 
   const [draft, setDraft] = useState<Draft | null>(null);
   useEffect(() => setDraft(loadDraft()), []);
@@ -191,12 +198,15 @@ export function LaunchForm() {
   const priority = estPriorityFeeLamports(CHAIN_TX_COUNT);
   const payment = fee !== null && devBuyLamports !== null ? fee + devBuyLamports : null;
   const total = payment !== null ? payment + network + priority : null;
-  const required = payment !== null ? payment + FEE_BUFFER_LAMPORTS : null;
+  // Private payment: only the part the private balance can't cover is deposited from the public wallet.
+  const privateSol = live ? pw.balanceOf(null) : null;
+  const shortfall = payment !== null ? (privateSol !== null && privateSol >= payment ? 0n : payment - (privateSol ?? 0n)) : null;
+  const required = shortfall !== null ? shortfall + FEE_BUFFER_LAMPORTS : null;
   const insufficient = live && balance !== null && required !== null && balance < required;
   const balanceUnknown = live && !!pk && balance === null;
-  const companyWallet = config?.companyWallet ?? null;
+  const companyWallet = config?.privacy?.companyShieldedAddress ?? null;
   const clusterName = config ? (config.cluster === "mainnet-beta" ? "mainnet" : config.cluster) : "";
-  const liveBlocked = live && (insufficient || balanceUnknown || !companyWallet);
+  const liveBlocked = live && (insufficient || balanceUnknown || !companyWallet || !!pw.unavailableReason);
 
   const errors = useMemo(() => {
     const e: Record<string, string> = {};
@@ -329,7 +339,7 @@ export function LaunchForm() {
           mergeSteps(resp.steps.filter((s) => s.id !== "upload"));
         }
       } else {
-        // live (custodial): unsignedTxs[0] is the single payment (launch fee + dev buy) to the company wallet.
+        // live (custodial): one PRIVATE payment (launch fee + dev buy) to QUBIT's shielded address (unsignedTxs is unused).
         // Then confirm step "finalize"; the company wallet creates the mint + metadata, mints the supply and
         // revokes authorities asynchronously, which we follow via WS coin.updated / GET coin.
         const launchId = resp.launchId;
@@ -339,15 +349,23 @@ export function LaunchForm() {
           patchStep("finalize", { status: "running", error: null });
           let sig = draft.paySig ?? null; // a retry never pays twice
           if (!sig) {
-            const payTx = resp.unsignedTxs[0];
-            if (!payTx) throw new Error("The API did not return the payment transaction.");
-            sig = await signAndSend(payTx, wallet, connection);
+            // Private payment (confidential transfer) of launch fee + dev buy to QUBIT's shielded address.
+            // The server's quoted amount wins (tier discounts); falls back to config fee + dev buy.
+            const quoted = readPayAmount(resp);
+            const amount = quoted ?? payment;
+            if (amount === null) throw new Error("Couldn't determine the launch payment amount.");
+            try {
+              sig = await pw.pay({ mint: null, amount, assetLabel: "SOL", onProgress: setPayNote });
+            } catch (e) {
+              throw e instanceof PrivacyCancelled || e instanceof WalletBridgeError ? e : new Error(privacyErrorMessage(e));
+            } finally {
+              setPayNote(null);
+            }
             const nextDraft: Draft = { ...draft, paySig: sig };
             storage.set(DRAFT_KEY, JSON.stringify(nextDraft), true);
             setDraft(nextDraft);
           }
           patchStep("finalize", { status: "running", signature: sig, error: null });
-          await waitForConfirmation(connection, sig, 90_000);
           let upd: Partial<CreateLaunchResponse> | null = null;
           const until = Date.now() + 120_000;
           while (!upd) {
@@ -426,10 +444,11 @@ export function LaunchForm() {
     if (!session) return setOpen(true);
     if (!valid) return setSubmitErr("Fix the highlighted fields.");
     if (!keyDownloaded) return setSubmitErr("Download your Quantum Vault keyfile first.");
+    if (!privateReady) return setSubmitErr("Enable your private wallet first. Every QUBIT payment is private.");
     if (insufficient) return setSubmitErr("Insufficient SOL balance for this launch.");
     if (live) {
       if (balanceUnknown) return setSubmitErr("Couldn't read your SOL balance. Check your connection and try again.");
-      if (!companyWallet) return setSubmitErr("Live launches are unavailable: the company wallet is not configured.");
+      if (!companyWallet) return setSubmitErr("Live launches are unavailable: QUBIT's private wallet address is not configured.");
       setSubmitErr(null);
       return setConfirming(true); // explicit mainnet confirmation before the wallet prompt
     }
@@ -660,13 +679,15 @@ export function LaunchForm() {
             <Row k="Mint, metadata, rent" v="paid by QUBIT" />
             <div className="my-2 border-t border-fg/10" />
             <Row k="Total (est.)" v={total !== null ? `${lamportsToSol(total, 6)} SOL` : "—"} strong />
-            {live && <Row k="Required balance (+0.01 SOL buffer)" v={required !== null ? `${lamportsToSol(required, 6)} SOL` : "—"} />}
-            {live && <Row k="Your balance" v={balance !== null ? `${lamportsToSol(balance, 6)} SOL` : balanceErr ? "unavailable" : "—"} />}
+            {live && <Row k="Private balance" v={privateSol !== null ? `${lamportsToSol(privateSol, 6)} SOL` : "enable private wallet"} />}
+            {live && <Row k="Public balance needed (+0.01 SOL buffer)" v={required !== null ? `${lamportsToSol(required, 6)} SOL` : "—"} />}
+            {live && <Row k="Your public balance" v={balance !== null ? `${lamportsToSol(balance, 6)} SOL` : balanceErr ? "unavailable" : "—"} />}
           </dl>
           {simulated && <p className="mt-2 text-[11px] text-ash">Paper mode: transactions are simulated, no SOL is spent.</p>}
           {live && (
             <p className="mt-2 text-[11px] text-ash">
-              You sign one payment (launch fee + dev buy) to the company wallet <CompanyWalletLink />.
+              You make one private payment (launch fee + dev buy) to QUBIT&apos;s private wallet. If your private balance is short, the difference is deposited from your public
+              wallet first — that deposit is public on-chain; the payment after it is private. Custody: company wallet <CompanyWalletLink />.
             </p>
           )}
           {insufficient && (
@@ -681,20 +702,24 @@ export function LaunchForm() {
         {session && confirming && live && payment !== null && companyWallet ? (
           <Card className="space-y-3 border-2 border-fg" data-testid="launch-confirm-step">
             <p className="text-sm font-semibold" role="alert">
-              You are sending {lamportsToSol(payment, 9)} SOL on {clusterName} to {shortAddr(companyWallet)}
+              You are paying {lamportsToSol(payment, 9)} SOL privately on {clusterName} to {shortAddr(companyWallet)}
             </p>
             <p className="text-xs text-ash">
-              Recipient: QUBIT company wallet <AccountLink addr={companyWallet} />. Plus ~{lamportsToSol(network + priority, 6)} SOL network fees. This is a real, irreversible transfer.
+              Recipient: QUBIT&apos;s private wallet <AccountLink addr={companyWallet} /> (Helius Privacy Rings; the amount is encrypted on-chain). Plus ~{lamportsToSol(network + priority, 6)} SOL network fees. This is a real, irreversible transfer.
             </p>
+            {payNote && <p className="text-xs text-ash" aria-live="polite">{payNote}</p>}
             <div className="flex gap-2">
               <button type="button" className="btn-primary flex-1" onClick={() => void run()} disabled={liveBlocked || !!paused} data-testid="launch-confirm">Confirm &amp; sign</button>
               <button type="button" className="btn-ghost" onClick={() => setConfirming(false)}>Cancel</button>
             </div>
           </Card>
         ) : session ? (
-          <button className="btn-primary w-full" disabled={!draft || !config || !!paused || liveBlocked} data-testid="launch-submit">
+          <>
+          <PrivateWalletRequired action="launch" />
+          <button className="btn-primary w-full" disabled={!draft || !config || !!paused || liveBlocked || !privateReady} data-testid="launch-submit">
             {launchType === "superposition" ? "Launch into superposition" : "Launch"}
           </button>
+          </>
         ) : (
           <button type="button" className="btn-primary w-full" onClick={() => setOpen(true)}>Connect wallet to launch</button>
         )}
@@ -714,6 +739,14 @@ export function LaunchForm() {
       )}
     </form>
   );
+}
+
+/** Server-quoted launch payment (lamports), if the API includes one. */
+function readPayAmount(resp: CreateLaunchResponse): bigint | null {
+  const r = resp as CreateLaunchResponse & { payAmount?: unknown; intent?: { payAmount?: unknown } };
+  const v = typeof r.payAmount === "string" ? r.payAmount : typeof r.intent?.payAmount === "string" ? r.intent.payAmount : null;
+  if (v === null || !/^\d+$/.test(v)) return null;
+  return BigInt(v);
 }
 
 function Row({ k, v, strong }: { k: string; v: string; strong?: boolean }) {

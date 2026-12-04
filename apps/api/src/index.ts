@@ -13,7 +13,9 @@ import { collapseDue } from "./services/superposition.js";
 import { liveIdentityStatus } from "./services/guards.js";
 import { sweepIntents } from "./services/intents.js";
 import { resumeLaunches } from "./services/launch.js";
-import { drainPayouts } from "./services/txSender.js";
+import { drainPayouts, releaseAwaitingRegistration } from "./services/txSender.js";
+import { ensureCompanyRegistered } from "./services/privacy.js";
+import { scanShieldedInbound } from "./indexer/indexer.js";
 
 async function main() {
   const config = loadConfig();
@@ -57,6 +59,8 @@ async function main() {
     const id = liveIdentityStatus(ctx);
     if (!id.ok) app.log.error({ reason: id.reason }, "LIVE MODE REFUSED — serving read endpoints only (live:false in /health and /v1/config)");
     else app.log.info({ companyWallet: config.companyWalletAddress, cluster: config.cluster }, "live custodial mode: company wallet identity verified");
+    if (!ctx.privacy.available) app.log.error({ reason: ctx.privacy.unavailableReason }, "PRIVACY RING UNAVAILABLE — live payments refused (503 privacy_unavailable); reads still served");
+    else app.log.info({ companyShieldedAddress: ctx.privacy.companyShieldedAddress }, "privacy ring ready (Helius SPR)");
   }
 
   // ---- jobs
@@ -66,11 +70,15 @@ async function main() {
   await scheduler.every("indexer-backfill", 30_000, async () => { await backfill(ctx); });
   await scheduler.every("intents-sweep", 15_000, async () => { await sweepIntents(ctx); });
   await scheduler.every("payouts-drain", 15_000, async () => { await drainPayouts(ctx); });
+  await scheduler.every("privacy-shielded-scan", 30_000, async () => { await scanShieldedInbound(ctx); });
+  await scheduler.every("privacy-awaiting-registration", 60_000, async () => { await releaseAwaitingRegistration(ctx); });
   await scheduler.every("launch-resume", 30_000, async () => { await resumeLaunches(ctx); });
   await scheduler.every("stats-broadcast", 15_000, async () => { ctx.hub.broadcast({ type: "stats", stats: await stats(ctx) }); });
   // listen first so the platform healthcheck passes even if the first (RPC-bound) recon is slow
   await app.listen({ port: config.port, host: config.host });
   void runRecon(ctx).catch((e: unknown) => app.log.error({ err: e }, "initial recon failed"));
+  // live: register the company private wallet (single-flight sender) in the background
+  if (config.mode === "live" && ctx.privacy.available) void ensureCompanyRegistered(ctx);
   const shutdown = async () => {
     await scheduler?.close();
     await ctx.idle().catch(() => undefined);

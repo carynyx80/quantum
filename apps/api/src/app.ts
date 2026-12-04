@@ -18,6 +18,8 @@ import { rpcBalances } from "./services/rewards.js";
 import { TxSender } from "./services/txSender.js";
 import { LocalFiles } from "./services/upload.js";
 import type { Store } from "./store/store.js";
+import { initPrivacy, type PrivacyBackend } from "./services/privacy.js";
+import { registerPrivacy } from "./routes/privacy.js";
 
 export interface BuildOpts {
   config: AppConfig;
@@ -30,6 +32,8 @@ export interface BuildOpts {
   rateLimitMax?: number;
   /** TxSender poll interval (tests use a few ms) */
   txPollMs?: number;
+  /** live: inject a privacy backend (tests: FakeRing). Omitted => Helius backend or privacy unavailable. */
+  privacy?: PrivacyBackend | null;
 }
 
 export async function buildApp(o: BuildOpts): Promise<{ app: FastifyInstance; ctx: Ctx }> {
@@ -38,6 +42,9 @@ export async function buildApp(o: BuildOpts): Promise<{ app: FastifyInstance; ct
     trustProxy: true,
     bodyLimit: 1024 * 1024,
   });
+  // prover calls over the privacy proxy carry encrypted (TEE) bodies as raw bytes
+  app.addContentTypeParser("application/octet-stream", { parseAs: "buffer", bodyLimit: 4 * 1024 * 1024 }, (_req, body, done) => done(null, body));
+  const privacy = await initPrivacy(o.config, o.privacy);
   const rpc = new Rpc(o.config.rpcUrls);
   let ctx!: Ctx;
   const txSender = new TxSender(() => ctx, { pollMs: o.txPollMs });
@@ -53,6 +60,7 @@ export async function buildApp(o: BuildOpts): Promise<{ app: FastifyInstance; ct
     balances: o.balances ?? rpcBalances(rpc, o.config.tokenMint),
     recon: { healthy: null, lastRunAt: null, mode: o.config.mode, walletLamports: null, ledgerLamports: null, driftLamports: null, message: "not run yet", alerts: [] },
     txSender,
+    privacy,
     queueKind: o.queueKind ?? "none",
     track(p) {
       const q = p.catch(() => undefined).finally(() => inflight.delete(q));
@@ -68,7 +76,7 @@ export async function buildApp(o: BuildOpts): Promise<{ app: FastifyInstance; ct
     },
   };
 
-  await app.register(cors, { origin: o.config.webOrigins, credentials: true, methods: ["GET", "POST", "PATCH", "OPTIONS"] });
+  await app.register(cors, { origin: o.config.webOrigins, credentials: true, methods: ["GET", "POST", "PATCH", "OPTIONS"], exposedHeaders: ["Spr-Tee", "Retry-After"] });
   await app.register(cookie, { secret: o.config.sessionSecret });
   await app.register(multipart, { limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 5 } });
   await app.register(rateLimit, { max: o.rateLimitMax ?? 300, timeWindow: "1 minute" });
@@ -87,13 +95,14 @@ export async function buildApp(o: BuildOpts): Promise<{ app: FastifyInstance; ct
   app.addHook("preHandler", async (req) => {
     if (req.method === "GET" || req.method === "OPTIONS" || req.method === "HEAD") return;
     const url = req.url;
-    if (url.startsWith("/v1/admin") || url.startsWith("/v1/auth") || url.startsWith("/v1/webhooks") || url === "/v1/trade/quote") return;
+    if (url.startsWith("/v1/admin") || url.startsWith("/v1/auth") || url.startsWith("/v1/webhooks") || url.startsWith("/v1/privacy/") || url === "/v1/trade/quote") return;
     if ((await effective(ctx)).paused.global) throw new HttpError(503, "kill_switch", "platform is paused (global kill switch)");
   });
 
   const files = new LocalFiles();
   registerPublic(app, ctx, files);
   registerAdmin(app, ctx);
+  registerPrivacy(app, ctx);
 
   app.get("/ws", { websocket: true }, (socket) => {
     ctx.hub.add(socket);

@@ -1,10 +1,11 @@
 "use client";
 import type { Intent, IntentResponse, IntentStatus } from "@qubit/shared";
-import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { useCallback, useRef, useState } from "react";
+import { PrivacyCancelled, usePrivateWallet } from "@/components/app/privacy/PrivateWalletProvider";
 import { api, ApiError, errorMessage } from "./api";
 import { uuid } from "./crypto";
-import { signAndSend, TxError, waitForConfirmation } from "./tx";
+import { privacyErrorMessage } from "./privacy/errors";
+import { WalletBridgeError } from "./privacy/walletBridge";
 
 export const TERMINAL_INTENT: readonly IntentStatus[] = ["settled", "refunded", "failed", "expired"];
 export const isTerminal = (s: IntentStatus) => TERMINAL_INTENT.includes(s);
@@ -15,13 +16,15 @@ export interface IntentFlowState {
   stage: FlowStage;
   intent: Intent | null;
   simulated: boolean;
-  /** signature of the user's payment tx (live) */
+  /** signature of the user's private payment tx (live) */
   paymentSig: string | null;
+  /** live: what the private payment is doing right now (deposit / proving / wallet approval) */
+  progress: string | null;
   /** client-side problem (wallet rejection, network, timeout); intent-level errors live on intent.error */
   error: string | null;
 }
 
-const IDLE: IntentFlowState = { stage: "idle", intent: null, simulated: false, paymentSig: null, error: null };
+const IDLE: IntentFlowState = { stage: "idle", intent: null, simulated: false, paymentSig: null, progress: null, error: null };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const CONFIRM_WINDOW_MS = 120_000;
 const POLL_WINDOW_MS = 180_000;
@@ -33,14 +36,22 @@ function retriable(e: unknown): boolean {
   return e.offline || e.status === 409 || e.status === 425 || e.status === 503 || /not_finalized|not_found_yet|pending/.test(e.code);
 }
 
+export interface IntentPayOptions {
+  /** mint of the token paid for `payAsset: "token"` intents (sells) */
+  tokenMint?: string | null;
+  /** label for the token, e.g. "$PHOT" */
+  tokenLabel?: string;
+}
+
 /**
- * Two-step intent flow (see @qubit/shared intents.ts):
- *   create (POST action, one idempotency key per attempt) -> sign + send unsignedTx -> POST intentConfirm -> poll intent.
- * Paper responses are already settled and skip the wallet. A synchronous lock blocks double submits.
+ * Two-step intent flow (see @qubit/shared intents.ts + privacy.ts):
+ *   create (POST action, one idempotency key per attempt) -> PRIVATE payment (confidential transfer of exactly
+ *   payAmount to the company's shielded address, after a consented public deposit if the private balance is short)
+ *   -> POST intentConfirm {signature} -> poll intent.
+ * Paper responses are already settled (simulated) and skip the wallet. A synchronous lock blocks double submits.
  */
 export function useIntentFlow() {
-  const wallet = useWallet();
-  const { connection } = useConnection();
+  const pw = usePrivateWallet();
   const [state, setState] = useState<IntentFlowState>(IDLE);
   const lock = useRef(false);
   const key = useRef<string | null>(null);
@@ -49,10 +60,8 @@ export function useIntentFlow() {
 
   const verify = useCallback(
     async (intent: Intent, signature: string): Promise<Intent> => {
-      patch({ stage: "verifying", intent, paymentSig: signature, error: null });
-      // Client-side sanity wait (HTTP polling, best effort). The service is the authority and checks at `finalized`.
-      await waitForConfirmation(connection, signature, 90_000);
-
+      // The privacy engine already waited for `confirmed`; the service decrypts + verifies the transfer itself.
+      patch({ stage: "verifying", intent, paymentSig: signature, progress: null, error: null });
       let current = intent;
       const confirmUntil = Date.now() + CONFIRM_WINDOW_MS;
       for (;;) {
@@ -79,13 +88,13 @@ export function useIntentFlow() {
       }
       return current;
     },
-    [connection, patch],
+    [patch],
   );
 
   const finish = useCallback(
     (intent: Intent, simulated: boolean, paymentSig: string | null) => {
       key.current = null; // terminal: next attempt is a new intent
-      setState({ stage: "done", intent, simulated, paymentSig, error: null });
+      setState({ stage: "done", intent, simulated, paymentSig, progress: null, error: null });
       return intent;
     },
     [],
@@ -93,7 +102,7 @@ export function useIntentFlow() {
 
   /** Returns the terminal intent, or null if the attempt errored / was blocked by the lock. */
   const run = useCallback(
-    async (create: (idempotencyKey: string) => Promise<IntentResponse>): Promise<Intent | null> => {
+    async (create: (idempotencyKey: string) => Promise<IntentResponse>, opts: IntentPayOptions = {}): Promise<Intent | null> => {
       if (lock.current) return null;
       lock.current = true;
       key.current ??= uuid();
@@ -104,13 +113,24 @@ export function useIntentFlow() {
         if (resp.simulated || isTerminal(intent.status)) return finish(intent, resp.simulated, intent.paymentSignature);
         let sig = intent.paymentSignature; // idempotent replay of an already-paid intent
         if (!sig) {
-          if (!resp.unsignedTx) throw new Error("The API did not return a payment transaction.");
-          setState({ ...IDLE, stage: "signing", intent });
+          // Every live payment is private. A server-built public tx (unsignedTx) is never signed.
+          if (!pw.ready) throw new Error("Enable your private wallet first.");
+          const token = intent.payAsset === "token";
+          const tokenMint = intent.mint ?? opts.tokenMint ?? null; // server-pinned mint wins
+          if (token && !tokenMint) throw new Error("This coin has no mint yet; it can't be paid privately.");
+          setState({ ...IDLE, stage: "signing", intent, progress: "Preparing private payment…" });
           try {
-            sig = await signAndSend(resp.unsignedTx, wallet, connection);
+            sig = await pw.pay({
+              mint: token ? tokenMint : null,
+              amount: BigInt(intent.payAmount),
+              recipient: intent.payTo, // company shielded address pinned on the intent (else config)
+              assetLabel: token ? (opts.tokenLabel ?? "tokens") : "SOL",
+              onProgress: (progress) => patch({ progress }),
+            });
           } catch (e) {
-            if (e instanceof TxError && e.rejected) key.current = null; // nothing paid: a retry may start fresh
-            throw e;
+            const rejected = e instanceof PrivacyCancelled || (e instanceof WalletBridgeError && e.rejected);
+            if (rejected) key.current = null; // nothing paid: a retry may start fresh
+            throw e instanceof PrivacyCancelled || e instanceof WalletBridgeError ? e : new Error(privacyErrorMessage(e));
           }
         }
         const final = await verify(intent, sig);
@@ -122,7 +142,7 @@ export function useIntentFlow() {
         lock.current = false;
       }
     },
-    [wallet, connection, verify, finish],
+    [pw, patch, verify, finish],
   );
 
   /** Re-run verification for a payment that was already sent (after a timeout / network error). */

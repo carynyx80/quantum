@@ -3,11 +3,11 @@ import type { IntentFlowState } from "@/lib/useIntent";
 import { IconAlert } from "./Icons";
 import { TxLink } from "./ui";
 
-const STEPS = ["Awaiting payment", "Verifying on-chain (finalized)", "Settled"] as const;
+const STEPS = ["Awaiting private payment", "Verifying on-chain (finalized)", "Settled"] as const;
 
-/** Visible status line for one intent: Awaiting payment → Verifying on-chain (finalized) → Settled (or Refunded / Failed / Expired). */
+/** Visible status line for one intent: Awaiting private payment → Verifying on-chain (finalized) → Settled (or Refunded / Failed / Expired). */
 export function IntentStatusLine({ state, onResume, canResume, testId = "intent-status" }: { state: IntentFlowState; onResume?: () => void; canResume?: boolean; testId?: string }) {
-  const { stage, intent, simulated, paymentSig, error } = state;
+  const { stage, intent, simulated, paymentSig, progress, error } = state;
   if (stage === "idle") return null;
   const status = intent?.status ?? null;
 
@@ -46,11 +46,11 @@ export function IntentStatusLine({ state, onResume, canResume, testId = "intent-
           ))}
         </p>
       )}
-      {stage === "signing" && <p className="mt-1 text-ash">Approve the payment in your wallet.</p>}
+      {stage === "signing" && <p className="mt-1 text-ash" data-testid="intent-progress">{progress ?? "Approve the payment in your wallet."}</p>}
       {(pay || settlement.length > 0) && (
         <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-ash">
           {pay && (
-            <span>Payment <TxLink sig={pay} simulated={simulated} /></span>
+            <span>Private payment <TxLink sig={pay} simulated={simulated} /></span>
           )}
           {settlement.map((s, i) => (
             <span key={s}>Settlement{settlement.length > 1 ? ` ${i + 1}` : ""} <TxLink sig={s} simulated={simulated} /></span>

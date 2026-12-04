@@ -3,6 +3,7 @@ import type { Ctx } from "../context.js";
 import type { CoinRec } from "../store/types.js";
 import { setPaused } from "./guards.js";
 import { CUSTODY_PREFIXES, cr, dr, post, verifyLedger } from "./ledger.js";
+import { RING_SOL } from "./privacy.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -26,7 +27,7 @@ export async function expectedTokenCustody(ctx: Ctx, coin: CoinRec): Promise<big
     const va = await ctx.store.getVault(p.coinA);
     if (va) t += await ctx.store.getHolder(coin.id, va.address);
   }
-  for (const p of await ctx.store.listPayouts({ status: ["pending", "sending"] })) {
+  for (const p of await ctx.store.listPayouts({ status: ["pending", "sending", "awaiting_registration"] })) {
     if (p.asset === "token" && p.mint === coin.mint) t += p.amount;
   }
   return t;
@@ -35,8 +36,9 @@ export async function expectedTokenCustody(ctx: Ctx, coin: CoinRec): Promise<big
 /**
  * Reconciliation (every 5 min).
  *  live:  1) index the company wallet (so every finalized inflow is booked), 2) snapshot under the sender
- *         mutex (no company tx in flight): real SOL balance vs ledger custody, and every custodied mint's
- *         real token balance vs expectedTokenCustody. First run books an opening balance.
+ *         mutex (no company tx in flight): real SOL (public + company SHIELDED ring balance, decrypted) vs ledger
+ *         custody, and every custodied mint's public ATA + shielded balance vs expectedTokenCustody.
+ *         Privacy ring unavailable => unhealthy (custody cannot be verified). First run books an opening balance.
  *         SOL drift > tolerance (either direction) or a token SHORTFALL => pause payouts + batches, admin alert.
  *         A token SURPLUS (someone sent tokens without a memo) only alerts (no griefing via dust).
  *         Drift is re-checked up to 3 times (a payment may finalize between balance read and indexing).
@@ -64,8 +66,15 @@ export async function runRecon(ctx: Ctx, opts: { retries?: number; retryDelayMs?
         const addr = ctx.config.companyWalletAddress;
         const { backfill } = await import("../indexer/indexer.js");
         await backfill(ctx).catch((e: unknown) => warnings.push(`indexer backfill failed: ${e instanceof Error ? e.message : "unknown"}`));
-        await ctx.txSender.exclusive(async () => {
-          const wallet = await ctx.rpc.getBalance(addr);
+        const ring = ctx.privacy.available ? ctx.privacy.backend : null;
+        if (!ring) {
+          problems.push(`privacy ring unavailable (${ctx.privacy.unavailableReason ?? "not initialized"}): company shielded balances unknown`);
+        } else await ctx.txSender.exclusive(async () => {
+          // custody = public balances + company SHIELDED balances (decrypted with the company viewing key)
+          const shielded = await ring.companyBalances();
+          const publicSol = await ctx.rpc.getBalance(addr);
+          const wallet = publicSol + (shielded.get(RING_SOL) ?? 0n);
+          r.shielded = { solLamports: (shielded.get(RING_SOL) ?? 0n).toString(), publicSolLamports: publicSol.toString() };
           let ledger = await ledgerCustodyLamports(ctx);
           if ((await ctx.store.listLedger({ journalId: "recon:opening" })).length === 0) {
             const diff = wallet - ledger;
@@ -86,7 +95,7 @@ export async function runRecon(ctx: Ctx, opts: { retries?: number; retryDelayMs?
             if (!c.mint) continue;
             const expected = await expectedTokenCustody(ctx, c);
             let onChain: bigint | null = null;
-            try { onChain = await ctx.rpc.tokenBalance(addr, c.mint); } catch { warnings.push(`token balance unavailable for ${c.mint}`); }
+            try { onChain = (await ctx.rpc.tokenBalance(addr, c.mint)) + (shielded.get(c.mint) ?? 0n); } catch { warnings.push(`token balance unavailable for ${c.mint}`); }
             const d = onChain === null ? null : onChain - expected;
             tokens.push({ coinId: c.id, mint: c.mint, onChain: onChain?.toString() ?? null, expected: expected.toString(), drift: d?.toString() ?? null });
             if (d !== null && d < -ctx.config.reconTokenTolerance) problems.push(`token shortfall for ${c.mint}: on-chain ${onChain} < expected ${expected}`);

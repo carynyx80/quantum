@@ -1,8 +1,28 @@
 import { Connection, PublicKey, type Commitment, type ParsedTransactionWithMeta } from "@solana/web3.js";
+import { getCompiledTransactionMessageDecoder, getTransactionDecoder } from "@solana/kit";
+import bs58 from "bs58";
+import nacl from "tweetnacl";
 import { scrub } from "./logger.js";
 
 export interface SigInfo { signature: string; slot: number; err: unknown; blockTime: number | null }
 export interface SigStatus { err: unknown; confirmationStatus: string | null }
+
+/**
+ * A FINALIZED transaction of any version (legacy / v0 / v1 — privacy-ring txs are v1, which web3.js's
+ * parsed fetch rejects), decoded with @solana/kit. `feePayerSigned` = the fee payer's Ed25519 signature
+ * is present AND verifies over the message bytes.
+ */
+export interface TxInfo {
+  slot: number;
+  blockTime: number | null;
+  err: unknown;
+  feePayer: string;
+  feePayerSigned: boolean;
+  /** static account keys, fee payer first */
+  accountKeys: string[];
+  preBalances: number[];
+  postBalances: number[];
+}
 
 /**
  * RPC with ordered fallbacks (SOLANA_RPC_URL -> Helius -> public mainnet-beta).
@@ -60,6 +80,16 @@ export class Rpc {
   async blockHeight(): Promise<number> {
     return this.call((c) => c.getBlockHeight("finalized"));
   }
+  /** any-version transaction at FINALIZED, decoded + fee-payer signature verified (null = unknown / not finalized yet) */
+  async getTxInfo(sig: string): Promise<TxInfo | null> {
+    const res = await this.call(async (c) => {
+      const rpcReq = (c as unknown as { _rpcRequest(m: string, a: unknown[]): Promise<{ result?: unknown; error?: { message?: string } }> })._rpcRequest;
+      const r = await rpcReq.call(c, "getTransaction", [sig, { commitment: "finalized", encoding: "base64", maxSupportedTransactionVersion: 1 }]);
+      if (r.error) throw new Error(r.error.message ?? "getTransaction failed");
+      return r.result;
+    });
+    return decodeTxInfo(res);
+  }
   /** jsonParsed transaction at FINALIZED (null = unknown / not finalized yet) */
   async getParsedTransaction(sig: string): Promise<ParsedTransactionWithMeta | null> {
     return this.call((c) => c.getParsedTransaction(sig, { commitment: "finalized", maxSupportedTransactionVersion: 0 }));
@@ -79,4 +109,25 @@ export class Rpc {
     const info = (data as { parsed: { info?: { mintAuthority?: string | null; freezeAuthority?: string | null; supply?: string } } }).parsed.info ?? {};
     return { mintAuthority: info.mintAuthority ?? null, freezeAuthority: info.freezeAuthority ?? null, supply: info.supply ?? "0" };
   }
+}
+
+/** decode a getTransaction(encoding: base64) result into TxInfo (exported for tests) */
+export function decodeTxInfo(result: unknown): TxInfo | null {
+  if (!result || typeof result !== "object") return null;
+  const r = result as { slot?: number; blockTime?: number | null; meta?: { err?: unknown; preBalances?: number[]; postBalances?: number[] } | null; transaction?: unknown };
+  if (!r.meta || typeof r.slot !== "number") return null;
+  const enc = Array.isArray(r.transaction) ? r.transaction[0] : null;
+  if (typeof enc !== "string") return null;
+  const wire = Buffer.from(enc, "base64");
+  const tx = getTransactionDecoder().decode(wire);
+  const msg = getCompiledTransactionMessageDecoder().decode(tx.messageBytes) as unknown as { staticAccounts: string[] };
+  const keys = msg.staticAccounts.map(String);
+  const feePayer = keys[0] ?? "";
+  const sigBytes = (tx.signatures as Record<string, Uint8Array | null>)[feePayer];
+  let signed = false;
+  try { signed = !!sigBytes && nacl.sign.detached.verify(Uint8Array.from(tx.messageBytes as unknown as Uint8Array), Uint8Array.from(sigBytes), bs58.decode(feePayer)); } catch { signed = false; }
+  return {
+    slot: r.slot, blockTime: r.blockTime ?? null, err: r.meta.err ?? null, feePayer, feePayerSigned: signed, accountKeys: keys,
+    preBalances: r.meta.preBalances ?? [], postBalances: r.meta.postBalances ?? [],
+  };
 }

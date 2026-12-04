@@ -8,6 +8,8 @@ import { useIntentFlow } from "@/lib/useIntent";
 import { CustodialNotice } from "../Custodial";
 import { IconAlert } from "../Icons";
 import { IntentStatusLine } from "../IntentStatus";
+import { PrivateWalletRequired } from "../privacy/PrivateWalletRequired";
+import { usePrivateWallet } from "../privacy/PrivateWalletProvider";
 import { useSession } from "../SessionProvider";
 import { useToast } from "../Toast";
 import { useWalletModal } from "../WalletProviders";
@@ -31,6 +33,8 @@ export function TradePanel({ coin, config, onTraded }: { coin: Coin; config: Pla
   const { session } = useSession();
   const { setOpen } = useWalletModal();
   const toast = useToast();
+  const pw = usePrivateWallet();
+  const privateReady = pw.ready && !pw.unavailableReason;
 
   const tradable = coin.status === "live";
   const paused = config?.paused.global;
@@ -66,15 +70,19 @@ export function TradePanel({ coin, config, onTraded }: { coin: Coin; config: Pla
     if (!baseStr) return setErr(side === "buy" ? "Enter a SOL amount." : "Enter a token amount.");
     if (!quote || stale) return setErr("Wait for a fresh quote.");
     if (busy) return;
+    if (!privateReady) return setErr("Enable your private wallet first.");
     try {
-      const intent = await flow.run((idempotencyKey) => api.trade({ coinId: coin.id, side, amount: baseStr, slippageBps, idempotencyKey }));
+      const intent = await flow.run((idempotencyKey) => api.trade({ coinId: coin.id, side, amount: baseStr, slippageBps, idempotencyKey }), {
+        tokenMint: coin.mint,
+        tokenLabel: `$${coin.ticker}`,
+      });
       if (!intent) return; // error shown in the status line
       const sig = intent.settlementSignatures[0] ?? intent.paymentSignature;
       const simulated = config?.mode !== "live";
       if (sig) setLast({ sig, simulated });
       if (intent.status === "settled") {
         setAmount("");
-        toast({ kind: "success", title: side === "buy" ? "Buy settled" : "Sell settled", body: simulated ? "Paper trade (simulated)." : "Payment verified at finalized; tokens settled." });
+        toast({ kind: "success", title: side === "buy" ? "Buy settled" : "Sell settled", body: simulated ? "Paper trade (simulated)." : side === "buy" ? "Private payment verified; tokens sent to your private balance." : "Private payment verified; SOL sent to your private balance." });
         onTraded?.();
       } else {
         toast({ kind: "error", title: `Trade ${intent.status}`, body: intent.error ?? undefined });
@@ -162,9 +170,10 @@ export function TradePanel({ coin, config, onTraded }: { coin: Coin; config: Pla
             )}
           </div>
 
+          {session && <PrivateWalletRequired action={side === "buy" ? "buy" : "sell"} />}
           {session ? (
-            <button className={`w-full ${side === "buy" ? "btn-primary" : "btn-ghost border-2 border-fg"}`} disabled={busy || !quote || stale || !!paused} data-testid="trade-submit">
-              {busy ? (flow.state.stage === "signing" ? "Approve in wallet…" : flow.state.stage === "verifying" ? "Verifying…" : "Submitting…") : side === "buy" ? `Buy ${coin.ticker}` : `Sell ${coin.ticker}`}
+            <button className={`w-full ${side === "buy" ? "btn-primary" : "btn-ghost border-2 border-fg"}`} disabled={busy || !quote || stale || !!paused || !privateReady} data-testid="trade-submit">
+              {busy ? (flow.state.stage === "signing" ? "Paying privately…" : flow.state.stage === "verifying" ? "Verifying…" : "Submitting…") : side === "buy" ? `Buy ${coin.ticker}` : `Sell ${coin.ticker}`}
             </button>
           ) : (
             <button type="button" className="btn-primary w-full" onClick={() => setOpen(true)}>Connect wallet to trade</button>

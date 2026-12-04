@@ -8,6 +8,7 @@ import { clusterApiUrl } from "@solana/web3.js";
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
 import { CLUSTER, RPC_URL } from "@/lib/env";
 import { ConfigProvider } from "./ConfigProvider";
+import { PrivateWalletProvider } from "./privacy/PrivateWalletProvider";
 import { SessionProvider } from "./SessionProvider";
 import { ToastProvider, useToast } from "./Toast";
 import { WalletModal } from "./WalletModal";
@@ -54,8 +55,10 @@ function Inner({ children }: { children: React.ReactNode }) {
       <WalletProvider wallets={wallets} autoConnect onError={onError}>
         <ModalContext.Provider value={{ open, setOpen }}>
           <SessionProvider>
-            {children}
-            <WalletModal open={open} onClose={() => setOpen(false)} />
+            <PrivateWalletProvider>
+              {children}
+              <WalletModal open={open} onClose={() => setOpen(false)} />
+            </PrivateWalletProvider>
           </SessionProvider>
         </ModalContext.Provider>
       </WalletProvider>

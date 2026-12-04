@@ -80,6 +80,7 @@ export function VaultPanel({ coinId, simulated }: { coinId: string; simulated: b
           <VaultSummary vault={data} />
           <p className="mt-4 text-xs text-ash">
             Holders see this sell {formatMinutes(data.timelockSeconds)} early. Every dev withdrawal is announced here and the QUBIT service only executes it after the timelock.
+            Unlike other payments, pending vault withdrawals are deliberately public with amounts (anti-rug): holders must be able to see a dev sell coming.
           </p>
           {data.pendingWithdrawals.length === 0 ? (
             <p className="mt-3 text-sm text-ash">No pending withdrawals.</p>

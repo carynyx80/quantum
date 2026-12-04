@@ -12,11 +12,20 @@ import { uuid } from "@/lib/crypto";
 import { bpsToPct, formatTokens, lamportsToSol, toBigInt } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
 
+/** Payouts are sent privately; QUBIT holds them until the recipient has a registered private wallet. */
+function payoutLabel(status: Payout["status"]): string {
+  if (status === "awaiting_registration") return "waiting for your private wallet (enable it in Portfolio)";
+  if (status === "pending") return "pending";
+  return status;
+}
+
 export default function RewardsPage() {
   const { publicKey } = useWallet();
   const { session } = useSession();
   const { config } = useConfig();
-  const wallet = publicKey?.toBase58() ?? session?.wallet ?? null;
+  // Rewards are owner-only on the API: only the signed-in wallet's own summary is requested.
+  const wallet = session?.wallet ?? null;
+  const connected = publicKey?.toBase58() ?? null;
   const { data, error, reload } = useAsync(() => api.rewards(wallet ?? ""), wallet ? `rewards:${wallet}` : null);
   const [pending, setPending] = useState(false);
   const [last, setLast] = useState<Payout | null>(null);
@@ -36,7 +45,7 @@ export default function RewardsPage() {
       const { payout } = await api.rewardsClaim(idem.current);
       setLast(payout);
       idem.current = null;
-      toast({ kind: payout.status === "failed" ? "error" : "success", title: payout.status === "paid" ? "Rewards paid" : `Payout ${payout.status}`, body: `${lamportsToSol(payout.lamports)} SOL` });
+      toast({ kind: payout.status === "failed" ? "error" : "success", title: payout.status === "paid" ? "Rewards paid" : `Payout ${payoutLabel(payout.status)}`, body: `${lamportsToSol(payout.lamports)} SOL` });
       reload();
     } catch (e) {
       setErr(errorMessage(e));
@@ -49,7 +58,11 @@ export default function RewardsPage() {
     <div>
       <PageHeader title="Rewards" subtitle={config ? `Holders of $QUBIT share ${bpsToPct(config.holderShareBps)} of platform fees.` : "Holders of $QUBIT share platform fees."} />
       {!wallet ? (
-        <NeedWallet what="see and claim rewards" />
+        connected ? (
+          <Card><p className="text-sm text-ash">Rewards are private: sign in from the wallet menu to see yours.</p></Card>
+        ) : (
+          <NeedWallet what="see and claim rewards" />
+        )
       ) : error ? (
         <ErrorState error={error} onRetry={reload} />
       ) : !data ? (
@@ -75,7 +88,7 @@ export default function RewardsPage() {
             {err && <p className="mt-2 flex items-start gap-2 text-sm font-semibold" role="alert"><IconAlert className="mt-0.5 h-4 w-4 shrink-0" />{err}</p>}
             {last && (
               <p className="mt-2 text-xs text-ash" data-testid="payout">
-                Payout {lamportsToSol(last.lamports)} SOL · <span className="font-semibold text-fg">{last.status}</span>
+                Payout {lamportsToSol(last.lamports)} SOL · <span className="font-semibold text-fg">{payoutLabel(last.status)}</span>
                 {last.signature && <> · <TxLink sig={last.signature} simulated={config?.mode !== "live"} /></>}
                 {last.error && <> · {last.error}</>}
               </p>

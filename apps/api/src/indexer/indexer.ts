@@ -3,10 +3,14 @@ import { z } from "zod";
 import type { Ctx } from "../context.js";
 import { HttpError } from "../lib/util.js";
 import { confirmIntent, memosOf } from "../services/intents.js";
+import { ringAsset } from "../services/privacy.js";
 import { A, cr, dr, post } from "../services/ledger.js";
 
 /**
  * Company-wallet indexer (custodial mode; there is no program to index).
+ * PRIVACY: intents settle ONLY from confidential transfers (scanShieldedInbound below + user confirms). A public
+ * transfer carrying an intent memo is NOT accepted as payment (no public fallback): confirmIntent's confidential
+ * verification rejects it, and the inflow is booked to suspense + alerted for a manual refund.
  * Sources: Helius webhook (signatures only — every tx is re-fetched at FINALIZED, the webhook body is
  * never trusted) + getSignaturesForAddress(COMPANY_WALLET, finalized) backfill with a slot cursor.
  * For each new signature (deduped via ProcessedSignature):
@@ -22,12 +26,26 @@ export type HandleResult = "handled" | "skipped" | "transient";
 
 export async function handleSignature(ctx: Ctx, signature: string, slotHint = 0): Promise<HandleResult> {
   if (await ctx.store.hasProcessedSignature(signature)) return "skipped";
-  let tx: ParsedTransactionWithMeta | null;
-  try { tx = await ctx.rpc.getParsedTransaction(signature); } catch { return "transient"; }
-  if (!tx || !tx.meta) return "transient"; // not finalized yet: backfill will pick it up
-  const slot = tx.slot || slotHint;
-  if (tx.meta.err) { await ctx.store.markSignatureProcessed(signature, slot); return "handled"; }
+  let info: Awaited<ReturnType<Ctx["rpc"]["getTxInfo"]>>;
+  try { info = await ctx.rpc.getTxInfo(signature); } catch { return "transient"; }
+  if (!info) return "transient"; // not finalized yet: backfill will pick it up
+  const slot = info.slot || slotHint;
+  if (info.err) { await ctx.store.markSignatureProcessed(signature, slot); return "handled"; }
   const company = ctx.config.companyWalletAddress;
+  // v1 (privacy-ring) transactions are not jsonParsed-decodable by web3.js; ring payments are settled by
+  // scanShieldedInbound, so only a PUBLIC SOL inflow into the company wallet needs attention here.
+  let tx: ParsedTransactionWithMeta | null = null;
+  try { tx = await ctx.rpc.getParsedTransaction(signature); } catch { tx = null; }
+  if (!tx || !tx.meta) {
+    const ci = info.accountKeys.indexOf(company);
+    const delta = ci >= 0 ? BigInt(info.postBalances[ci] ?? 0) - BigInt(info.preBalances[ci] ?? 0) : 0n;
+    if (delta > 0n && info.feePayer !== company) {
+      await post(ctx.store, `inflow:${signature}`, [dr(A.unidentified, delta, `unidentified inflow ${signature}`), cr(A.external, delta)], ctx.now());
+      ctx.alert(`unexpected public SOL inflow of ${delta} lamports to the company wallet: ${signature}`, { signature });
+    }
+    await ctx.store.markSignatureProcessed(signature, slot);
+    return "handled";
+  }
   const keys = tx.transaction.message.accountKeys.map((k) => k.pubkey.toBase58());
   const feePayer = keys[0];
   const intentIds = memosOf(tx).map((m) => MEMO_RE.exec(m)?.[1]).filter((x): x is string => !!x);
@@ -110,4 +128,40 @@ export async function backfill(ctx: Ctx, limit = 100): Promise<number> {
   }
   if (last) await ctx.store.setCursor({ id: CURSOR_ID, slot: last.slot, lastSignature: last.signature });
   return n;
+}
+
+/**
+ * Shielded inbound scanner (live): sync the company private wallet (decrypt with the company viewing key) and settle
+ * awaiting intents whose user paid privately but never called confirm. A row matches an intent when asset + amount
+ * match AND the paying transaction's fee payer is the intent wallet (SDK 0.9.0-alpha does not disclose the sender
+ * on received rows). Exactly one candidate -> confirmIntent (full re-verification by signature); none -> alert.
+ */
+export async function scanShieldedInbound(ctx: Ctx): Promise<number> {
+  if (ctx.config.mode !== "live" || !ctx.privacy.available) return 0;
+  const backend = ctx.privacy.require();
+  const rows = (await backend.companyHistory()).filter((r) => r.direction === "inbound" && r.kind === "privateTransfer");
+  let settled = 0;
+  for (const row of rows) {
+    const key = `ring:${row.signature}`;
+    if (await ctx.store.hasProcessedSignature(key)) continue;
+    if (await ctx.store.getIntentByPaymentSig(row.signature)) { await ctx.store.markSignatureProcessed(key, row.slot); continue; }
+    let feePayer: string | null = null;
+    try { feePayer = (await ctx.rpc.getTxInfo(row.signature))?.feePayer ?? null; } catch { continue; }
+    if (!feePayer) continue; // not finalized yet
+    const open = await ctx.store.listIntents({ status: ["awaiting_payment", "expired"] });
+    const candidates = open.filter((i) => i.wallet === feePayer && i.payAmount === row.amount && ringAsset(i.payAsset, i.meta.mint ?? null) === row.asset);
+    if (candidates.length === 1) {
+      try {
+        await confirmIntent(ctx, candidates[0]!.id, row.signature, { source: "indexer" });
+        settled++;
+      } catch (e) {
+        if (e instanceof HttpError && (e.code === "not_finalized" || e.code === "privacy_unavailable" || e.status >= 500)) continue;
+        ctx.log.warn({ intentId: candidates[0]!.id, code: e instanceof HttpError ? e.code : "error" }, "shielded scanner: intent not settled");
+      }
+    } else {
+      ctx.alert(`private inflow ${row.signature} (${row.amount} of ${row.asset}) matched ${candidates.length} open intents; manual review`, { signature: row.signature });
+    }
+    await ctx.store.markSignatureProcessed(key, row.slot);
+  }
+  return settled;
 }

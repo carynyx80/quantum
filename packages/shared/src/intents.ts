@@ -28,6 +28,10 @@ export interface Intent {
   payAsset: "sol" | "token";
   /** minimum the user accepts (slippage) — enforced at settlement, else refunded */
   minOut: string | null;
+  /** coin mint for token payments (sells); null for SOL */
+  mint: string | null;
+  /** shielded address to pay (company private wallet) */
+  payTo: string | null;
   status: IntentStatus;
   paymentSignature: string | null;
   settlementSignatures: string[];

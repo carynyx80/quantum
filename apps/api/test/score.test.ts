@@ -17,7 +17,8 @@ describe("quantum score", () => {
     const { coin } = await launch(t, dev, { devBuyLamports: "50000000" });
     // same instant as launch => within first 2 slots / 10 s
     expect((await buy(t, sniper, coin.id, "1000000000")).statusCode).toBe(200);
-    const trades = (await t.app.inject({ url: `/v1/coins/${coin.id}/trades` })).json<{ isSniper: boolean; wallet: string }[]>();
+    // public trades carry no wallet / sniper flag; sniper detection is server-side data
+    const trades = await t.store.listTrades(coin.id);
     expect(trades.find((x) => x.wallet === sniper.wallet)?.isSniper).toBe(true);
     const c = (await t.app.inject({ url: `/v1/coins/${coin.id}` })).json<{ score: { sniperShare: number; sealedDevFunds: number; total: number } }>();
     expect(c.score.sniperShare).toBe(0); // 100% of circulating supply is sniper-held
@@ -26,7 +27,7 @@ describe("quantum score", () => {
     t.clock.advance(30);
     const late = await signIn(t.app);
     await buy(t, late, coin.id, "1000000000");
-    const trades2 = (await t.app.inject({ url: `/v1/coins/${coin.id}/trades` })).json<{ isSniper: boolean; wallet: string }[]>();
+    const trades2 = await t.store.listTrades(coin.id);
     expect(trades2.find((x) => x.wallet === late.wallet)?.isSniper).toBe(false);
   });
 });

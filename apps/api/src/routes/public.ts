@@ -8,34 +8,45 @@
  *                   degraded, storeUp, recon: { healthy, lastRunAt }, time }
  *      Always 200 (also when COMPANY_WALLET_SECRET_KEY is unset: live:false, read endpoints keep working).
  * GET  /v1/config -> PlatformConfig + { live, liveReason, custody: "company_wallet", minPaymentLamports,
- *                   migration: { automated: false, note } }
+ *                   migration: { automated: false, note }, privacy: PrivacyConfig }
  *      programId = "" (no program). launchFeeLamports is never below the on-chain launch cost in live mode.
+ *      privacy: { enabled, required: true, ring: "default", programId, registryProgramId, companyShieldedAddress,
+ *      rpcProxyPath: "/v1/privacy", unavailableReason } (paper: simulated ring, enabled, reason null).
+ *
+ * PRIVACY (Helius Solana Privacy Rings, no public fallback): every live payment INTO the company is a confidential
+ * transfer built + proved by the browser (SPR SDK via the /v1/privacy proxy) to `intent.payTo`
+ * (= companyShieldedAddress); every payout is a confidential transfer company -> recipient's shielded address.
  *
  * POST /v1/trade {coinId, side, amount, slippageBps, idempotencyKey}            -> IntentResponse
  * POST /v1/superposition/commit {coinId, lamports, idempotencyKey}             -> IntentResponse
  *      paper: { intent: {status:"settled", paymentSignature:"paper_…", settlementSignatures:["paper_…"]}, simulated:true }
- *      live:  { intent: {status:"awaiting_payment", expiresAt}, unsignedTx: base64, simulated:false }
- *             unsignedTx = ComputeBudget + [buy only: createATAIdempotent(buyer)] + transfer to company
- *             (SOL for buy/commit; SPL transferChecked user ATA -> company ATA for sell) + Memo `qubit:v1:<intentId>`.
- *      Same idempotencyKey => same intent (live: a fresh unsignedTx while still payable). 503 code "live_refused"
- *      when live mode is refused (secret missing/mismatch, recon unhealthy, no durable store).
- * GET  /v1/intents/:id -> Intent
+ *      live:  { intent: Intent + { mint, payTo }, simulated:false } — NO unsignedTx. The client sends a confidential
+ *             transfer of exactly intent.payAmount of intent.payAsset ("sol", or "token" = `mint` for sells) to payTo.
+ *      503 "privacy_unavailable" (ring not initialized / company not registered), 409 "privacy_not_registered"
+ *      (caller has no registered private wallet), 503 "live_refused" (secret / recon / store guards).
+ * GET  /v1/intents/:id (session = intent wallet or admin; 401/403) -> Intent
  * POST /v1/intents/:id/confirm {signature} (session = intent wallet) -> Intent
  *      Usually "settled" (or "refunded" with intent.error = human-readable reason, e.g. slippage exceeded).
- *      409 code "not_finalized" while the tx is not finalized yet (client retries); 400 "payment_invalid"
- *      (wrong signer/destination/amount/memo); 409 "signature_reused" / "already_paid".
+ *      409 "not_finalized" while the tx is not finalized yet (client retries); 400 "payment_invalid" (fee payer !=
+ *      session wallet, failed tx, no INBOUND confidential transfer to the company, wrong asset/amount, disclosed
+ *      counterparty viewing key != registered key); 409 "signature_reused" / "already_paid".
  *      settlementSignatures fill in as company payouts FINALIZE (poll GET /v1/intents/:id).
  *
- * POST /v1/launches CreateLaunchRequest -> CreateLaunchResponse + { intent?: Intent }
- *      live: coin.status "pending", unsignedTxs = [ONE payment tx (launch fee + dev buy) to the company wallet],
- *            steps: upload done, the rest idle. Re-POST with the same key returns current state (fresh tx while payable).
+ * POST /v1/launches CreateLaunchRequest -> CreateLaunchResponse + { intent?: Intent + { mint: null, payTo } }
+ *      live: coin.status "pending", unsignedTxs = [] (pay the intent confidentially), steps: upload done, rest idle.
  * POST /v1/launches/:id/confirm {step:"finalize", signature} -> same shape. 409 "not_finalized" until finalized.
  *      Once paid: finalize step "done" (signature = payment). Then the company wallet runs create_mint ->
- *      init_curve (metadata + fixed supply) -> init_vault (revoke mint+freeze) -> dev_buy, streaming coin.updated;
+ *      init_curve (metadata + fixed supply) -> init_vault (revoke mint+freeze) -> shield custodied supply into the
+ *      company shielded balance -> dev_buy, streaming coin.updated;
  *      coin -> "live" (standard) / "superposition" immediately (mint created only at collapse) / "failed".
- * POST /v1/vaults/:coinId/withdrawals/:wid/execute -> VaultWithdrawal (no unsignedTx; the company wallet pays out,
+ * POST /v1/vaults/:coinId/withdrawals/:wid/execute -> VaultWithdrawal (no unsignedTx; confidential payout,
  *      signature filled once finalized). Vault.address = base58(coinIdBytes(coinId)) — a custody ID, not an account.
  * POST /v1/rewards/claim {idempotencyKey} -> { payout: Payout + {kind, asset, mint} }
+ *      Payout.status may be "awaiting_registration" (recipient has no registered private wallet; paid automatically
+ *      once registered — GET /v1/privacy/status triggers it).
+ *
+ * SITE PRIVACY: GET /v1/coins/:id/trades -> PublicTrade[] (no wallet/signature), /holders -> HolderStats,
+ * /v1/profiles/:wallet and /v1/rewards/:wallet are owner-only (401/403), WS "trade" events carry PublicTrade.
  */
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
@@ -47,7 +58,8 @@ import { HttpError } from "../lib/util.js";
 import { parseHeliusPayload } from "../indexer/indexer.js";
 import { createNonce, readSession, requireSession, setSession, verifySignIn, SESSION_COOKIE } from "../services/auth.js";
 import { cloneCheck, normalizeTicker, rank } from "../services/clone.js";
-import { holdersOf, toBatch, toCoin, toTrade } from "../services/coins.js";
+import { holderStats, toBatch, toCoin, toPublicTrade, toTrade } from "../services/coins.js";
+import { privacyConfig } from "../services/privacy.js";
 import { effective, liveIdentityStatus, liveMoneyStatus } from "../services/guards.js";
 import { confirmIntent, toIntent } from "../services/intents.js";
 import { confirmLaunchStep, createLaunch } from "../services/launch.js";
@@ -92,6 +104,7 @@ export async function platformConfig(ctx: Ctx): Promise<PublicConfig> {
     ...liveState(ctx), custody: ctx.config.mode === "live" ? "company_wallet" : "simulated",
     minPaymentLamports: ctx.config.minPaymentLamports.toString(),
     migration: { automated: false, note: MIGRATION_NOTE },
+    privacy: privacyConfig(ctx),
   };
 }
 
@@ -195,7 +208,8 @@ export function registerPublic(app: FastifyInstance, ctx: Ctx, files: LocalFiles
     const { id } = z.object({ id: z.string() }).parse(req.params);
     const { limit } = z.object({ limit: z.coerce.number().int().min(1).max(500).default(100) }).parse(req.query);
     await coinOr404(id);
-    return (await ctx.store.listTrades(id, { limit })).map(toTrade);
+    // PublicTrade[]: no wallet / signature (site privacy)
+    return (await ctx.store.listTrades(id, { limit })).map(toPublicTrade);
   });
   app.get("/v1/coins/:id/candles", async (req) => {
     const { id } = z.object({ id: z.string() }).parse(req.params);
@@ -219,7 +233,8 @@ export function registerPublic(app: FastifyInstance, ctx: Ctx, files: LocalFiles
   app.get("/v1/coins/:id/holders", async (req) => {
     const { id } = z.object({ id: z.string() }).parse(req.params);
     await coinOr404(id);
-    return holdersOf(ctx, id);
+    // HolderStats: counts + concentration only, never wallets
+    return holderStats(ctx, id);
   });
   app.get("/v1/coins/:id/vault", async (req) => {
     const { id } = z.object({ id: z.string() }).parse(req.params);
@@ -262,14 +277,16 @@ export function registerPublic(app: FastifyInstance, ctx: Ctx, files: LocalFiles
   // ---- intents
   app.get("/v1/intents/:id", async (req) => {
     const { id } = z.object({ id: z.string().max(64) }).parse(req.params);
+    const session = requireSession(ctx, req); // owner-only: an intent links a wallet to an amount
     const r = await ctx.store.getIntent(id);
     if (!r) throw new HttpError(404, "not_found", "intent not found");
-    return toIntent(r);
+    if (r.wallet !== session.wallet && !session.isAdmin) throw new HttpError(403, "forbidden", "not your intent");
+    return toIntent(r, ctx.privacy.companyShieldedAddress);
   });
   app.post("/v1/intents/:id/confirm", { config: strict }, async (req) => {
     const { id } = z.object({ id: z.string().max(64) }).parse(req.params);
     const { signature } = z.object({ signature: z.string().min(32).max(100) }).parse(req.body);
-    return toIntent(await confirmIntent(ctx, id, signature, { wallet: requireSession(ctx, req).wallet, source: "user" }));
+    return toIntent(await confirmIntent(ctx, id, signature, { wallet: requireSession(ctx, req).wallet, source: "user" }), ctx.privacy.companyShieldedAddress);
   });
   app.post(API.quote, async (req) => quote(ctx, z.object({ coinId: z.string(), side: z.enum(["buy", "sell"]), amount: z.string() }).parse(req.body)));
   app.post(API.trade, { config: strict }, async (req) => {
@@ -295,8 +312,14 @@ export function registerPublic(app: FastifyInstance, ctx: Ctx, files: LocalFiles
   });
 
   // ---- profiles & rewards
+  const requireOwner = (req: Parameters<typeof requireSession>[1], wallet: string) => {
+    const s = readSession(ctx, req);
+    if (!s) throw new HttpError(401, "unauthorized", "sign in required");
+    if (s.wallet !== wallet) throw new HttpError(403, "forbidden", "visible only to its signed-in owner");
+  };
   app.get("/v1/profiles/:wallet", async (req) => {
     const { wallet } = z.object({ wallet: z.string().max(64) }).parse(req.params);
+    requireOwner(req, wallet); // site privacy: profiles are owner-only
     const created = await ctx.store.listCoins({ creator: wallet });
     const holdings = await ctx.store.listHoldingsByWallet(wallet);
     const trades = await ctx.store.listTradesByWallet(wallet, 100);
@@ -311,6 +334,7 @@ export function registerPublic(app: FastifyInstance, ctx: Ctx, files: LocalFiles
   });
   app.get("/v1/rewards/:wallet", async (req) => {
     const { wallet } = z.object({ wallet: z.string().max(64) }).parse(req.params);
+    requireOwner(req, wallet); // wallet-linked amounts: owner-only
     return rewardsSummary(ctx, wallet);
   });
   app.post(API.rewardsClaim, { config: strict }, async (req) => {

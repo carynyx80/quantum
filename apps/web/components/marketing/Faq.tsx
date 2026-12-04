@@ -3,6 +3,7 @@ const QA = [
   { q: "What does Quantum-Sealed mean?", a: "Dev allocations and creator fees sit in a vault that only releases with a one-time Winternitz (WOTS) hash-based signature, a scheme designed to resist quantum attacks. Every withdrawal also waits out a 24-hour public timelock, so holders see it coming." },
   { q: "How does Clone Shield work?", a: "When a ticker or name matches an existing coin, the first launch is marked ORIGINAL and later ones COPY, across QUBIT and indexed markets." },
   { q: "What goes into the Quantum Score?", a: "Six factors out of 100: sealed dev funds (20), locked liquidity (20), revoked mint/freeze authorities (20), clone status (15), holder concentration (15) and sniper share (10)." },
+  { q: "Are my trades private?", a: "Yes. Every payment and payout runs through Helius Solana Privacy Rings, so amounts and balances are encrypted on-chain. Wallet addresses stay public, and so do deposits and withdrawals between your public wallet and your private balance. QUBIT's server sees the amounts it is party to. The privacy SDK is alpha." },
   { q: "Is QUBIT audited?", a: "Not yet. QUBIT is in beta and unaudited. It runs off-chain and is custodial: funds and tokens are held by the QUBIT company wallet, and vault time locks and batch rules are enforced by the QUBIT service, not an on-chain program. Only use funds you can afford to lose." },
   { q: "Do I need a wallet to look around?", a: "No. You can browse launches without connecting. A Solana wallet is only needed to launch, commit or trade." },
 ];

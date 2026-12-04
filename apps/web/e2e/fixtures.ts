@@ -12,25 +12,31 @@ import type {
   QuoteResponse,
   SessionUser,
   SuperpositionBatch,
-  Trade,
+  HolderStats,
+  PublicTrade,
   WsEvent,
 } from "@qubit/shared";
-import { ComputeBudgetProgram, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
+import type { PrivacyDoubleConfig as PrivacyDoubleConfigShape } from "../lib/privacy/types";
 import bs58 from "bs58";
-// Runtime import from source (the dist ESM uses `export * as`, which the test transpiler rejects).
-import { MEMO_PROGRAM_ID, memoForIntent } from "../../../packages/shared/src/intents";
+import { createPrivateKey, createPublicKey, sign as edSign } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
 
 export const API = "http://localhost:4999";
 export const APP_ORIGIN = "http://localhost:3200";
 
-// Deterministic test wallet: 32 bytes of 7.
-export const WALLET_BYTES = Array.from({ length: 32 }, () => 7);
+// Deterministic REAL Ed25519 test wallet (seed = 32 bytes of 7): Privacy Rings verifies the derivation signature.
+export const WALLET_SEED_HEX = "07".repeat(32);
+const WALLET_KEY = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(WALLET_SEED_HEX, "hex")]), format: "der", type: "pkcs8" });
+export const WALLET_BYTES = Array.from(createPublicKey(WALLET_KEY).export({ format: "der", type: "spki" }).subarray(12));
 export const WALLET = bs58.encode(Uint8Array.from(WALLET_BYTES));
+export const WALLET_PUBLIC_KEY = createPublicKey(WALLET_KEY);
+export const signWithWallet = (message: Uint8Array) => Array.from(edSign(null, Buffer.from(message), WALLET_KEY));
 /** Company wallet used by the live-mode fixtures (32 bytes of 3). */
 export const COMPANY_WALLET = bs58.encode(Uint8Array.from(Array.from({ length: 32 }, () => 3)));
-/** Signature the fake wallet returns from signAndSendTransaction (64 bytes of 9). */
+/** Signature returned by the mocked privacy RPC / test double for sent transactions (64 bytes of 9). */
 export const FAKE_SEND_SIG = bs58.encode(new Uint8Array(64).fill(9));
-/** Dummy recent blockhash (32 zero bytes) — the tx is never broadcast. */
+/** Dummy recent blockhash — nothing is ever broadcast. */
 const DUMMY_BLOCKHASH = "11111111111111111111111111111111";
 
 const PNG_1x1 = Buffer.from(
@@ -97,15 +103,37 @@ export const CONFIG: PlatformConfig = {
   paused: { global: false, launches: false, payouts: false, batches: false },
   companyWallet: null,
   tokenMint: null,
+  privacy: {
+    enabled: true,
+    required: true,
+    ring: "default",
+    programId: "ring1GaLCuJnkUMVkX2JeZLTTX17wKsV4fZmPVzXANW",
+    registryProgramId: "regy3WAeRXMYuMYxr5iK3Bf9Arr3PcxGxyzAddbiqDQ",
+    companyShieldedAddress: null,
+    rpcProxyPath: "/v1/privacy/rpc",
+    unavailableReason: null,
+  },
 };
 
+export interface PrivacyMock {
+  /** registry record of the test wallet: none | registered without merge encryption | fully registered */
+  record: "none" | "merge0" | "full";
+  /** wire txs (base64) sent through the privacy RPC proxy */
+  sent: string[];
+  rpcMethods: string[];
+  sprMethods: string[];
+  pendingPayouts: number;
+}
+
 export interface MockState {
+  privacy: PrivacyMock;
   config: PlatformConfig;
   session: SessionUser | null;
   coins: Coin[];
   batches: Record<string, SuperpositionBatch>;
   commits: { coinId: string; lamports: string; filledTokens: string | null; id: string; wallet: string; signature: string | null; createdAt: string }[];
-  trades: Trade[];
+  trades: PublicTrade[];
+  holderStats: HolderStats;
   launches: number;
   holdings: { wallet: string; coinId: string; amount: string }[];
   ws: WebSocketRoute[];
@@ -114,25 +142,24 @@ export interface MockState {
   balanceLamports: number;
 }
 
-/** Live-mode config: real (mocked) payments to the company wallet. */
-export const LIVE_CONFIG: PlatformConfig = { ...CONFIG, mode: "live", companyWallet: COMPANY_WALLET };
+/** Live-mode config: private (mocked) payments to the company's shielded address. */
+export const LIVE_CONFIG: PlatformConfig = { ...CONFIG, mode: "live", companyWallet: COMPANY_WALLET, privacy: { ...CONFIG.privacy, companyShieldedAddress: COMPANY_WALLET } };
 
-/**
- * A real serialized legacy Transaction, shaped like the API's payment tx: priority fee + SOL transfer to the
- * company wallet + memo `qubit:v1:<intentId>`. Unsigned; dummy blockhash.
- */
-export function buildPaymentTx(intentId: string, lamports: bigint, payer = WALLET): string {
-  const tx = new Transaction({ feePayer: new PublicKey(payer), recentBlockhash: DUMMY_BLOCKHASH });
-  tx.add(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50_000 }));
-  tx.add(SystemProgram.transfer({ fromPubkey: new PublicKey(payer), toPubkey: new PublicKey(COMPANY_WALLET), lamports }));
-  tx.add(new TransactionInstruction({ programId: new PublicKey(MEMO_PROGRAM_ID), keys: [], data: Buffer.from(memoForIntent(intentId), "utf8") }));
-  return tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64");
+/** The registry record the test wallet's derived keys produce (computed with the real SDK in an ESM helper). */
+let recordCache: { owner: string; pda: string; data: string } | null = null;
+export function walletRecord(): { owner: string; pda: string; data: string } {
+  recordCache ??= JSON.parse(
+    execFileSync(process.execPath, [path.join(__dirname, "helpers", "privacy-record.mjs"), WALLET_SEED_HEX], { cwd: path.join(__dirname, ".."), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }),
+  ) as { owner: string; pda: string; data: string };
+  return recordCache;
 }
 
 function makeIntent(over: Partial<Intent> & Pick<Intent, "id" | "kind" | "wallet" | "coinId" | "payAmount">): Intent {
   return {
     payAsset: "sol",
     minOut: null,
+    mint: null,
+    payTo: null,
     status: "awaiting_payment",
     paymentSignature: null,
     settlementSignatures: [],
@@ -177,6 +204,8 @@ export function defaultState(): MockState {
     },
     commits: [],
     trades: [],
+    holderStats: { holderCount: 42, top10Pct: 0.3712, devVaultPct: 0.05 },
+    privacy: { record: "none", sent: [], rpcMethods: [], sprMethods: [], pendingPayouts: 0 },
     launches: 0,
     holdings: [],
     ws: [],
@@ -189,7 +218,7 @@ export function defaultState(): MockState {
 const cors = {
   "access-control-allow-origin": APP_ORIGIN,
   "access-control-allow-credentials": "true",
-  "access-control-allow-headers": "content-type, accept",
+  "access-control-allow-headers": "content-type, accept, spr-tee, spr-tee-enc, spr-tee-ciphertext",
   "access-control-allow-methods": "GET, POST, PATCH, PUT, DELETE, OPTIONS",
 };
 
@@ -217,6 +246,56 @@ function rpc(route: Route, state: MockState) {
   return json(route, Array.isArray(req) ? req.map(one) : one(req));
 }
 
+type RpcReq = { id: number | string; method: string; params?: unknown[] };
+
+/** Privacy Rings JSON-RPC proxy (`/v1/privacy/rpc`): registry reads, blockhash, send + confirm. */
+function privacyRpc(route: Route, state: MockState) {
+  const req = route.request().postDataJSON() as RpcReq | RpcReq[];
+  const ctx = { context: { slot: 100, apiVersion: "2.0.0" } };
+  const one = (r: RpcReq) => {
+    state.privacy.rpcMethods.push(r.method);
+    switch (r.method) {
+      case "getAccountInfo": {
+        const addr = Array.isArray(r.params) ? r.params[0] : null;
+        if (state.privacy.record === "none" || addr !== walletRecord().pda) return { jsonrpc: "2.0", id: r.id, result: { ...ctx, value: null } };
+        const data = Buffer.from(walletRecord().data, "base64");
+        if (state.privacy.record === "merge0") data[99] = 0;
+        return {
+          jsonrpc: "2.0",
+          id: r.id,
+          result: { ...ctx, value: { data: [data.toString("base64"), "base64"], executable: false, lamports: 1_500_000, owner: CONFIG.privacy.registryProgramId, rentEpoch: 0, space: 100 } },
+        };
+      }
+      case "getMultipleAccounts":
+        return { jsonrpc: "2.0", id: r.id, result: { ...ctx, value: (Array.isArray(r.params?.[0]) ? (r.params[0] as unknown[]) : []).map(() => null) } };
+      case "getProgramAccounts":
+        return { jsonrpc: "2.0", id: r.id, result: [] };
+      case "getLatestBlockhash":
+        return { jsonrpc: "2.0", id: r.id, result: { ...ctx, value: { blockhash: DUMMY_BLOCKHASH, lastValidBlockHeight: 1000 } } };
+      case "getSlot":
+        return { jsonrpc: "2.0", id: r.id, result: 100 };
+      case "sendTransaction": {
+        state.privacy.sent.push(String(r.params?.[0] ?? ""));
+        // the registry "lands": first tx registers (merge disabled), the next enables merge encryption
+        state.privacy.record = state.privacy.record === "none" ? "merge0" : "full";
+        return { jsonrpc: "2.0", id: r.id, result: FAKE_SEND_SIG };
+      }
+      case "getSignatureStatuses":
+        return { jsonrpc: "2.0", id: r.id, result: { ...ctx, value: [{ slot: 100, confirmations: null, err: null, confirmationStatus: "finalized" }] } };
+      default:
+        return { jsonrpc: "2.0", id: r.id, error: { code: -32601, message: `unmocked ${r.method}` } };
+    }
+  };
+  return json(route, Array.isArray(req) ? req.map(one) : one(req));
+}
+
+/** Privacy Rings indexer proxy (`/v1/privacy/spr/{method}`): an empty history (nothing received yet). */
+function privacySpr(route: Route, state: MockState, method: string) {
+  state.privacy.sprMethods.push(method);
+  const req = route.request().postDataJSON() as RpcReq;
+  return json(route, { jsonrpc: "2.0", id: req.id, result: { context: { slot: 100, blockTime: 1_700_000_000 }, data: [], paginationToken: null } });
+}
+
 export async function mockApi(page: Page, state: MockState) {
   await page.routeWebSocket("ws://localhost:4999/ws", (ws) => {
     state.ws.push(ws);
@@ -236,6 +315,12 @@ export async function mockApi(page: Page, state: MockState) {
     state.requests.push({ method, path, body });
 
     if (path === "/rpc") return rpc(route, state);
+    if (path === "/v1/privacy/rpc") return privacyRpc(route, state);
+    if (path.startsWith("/v1/privacy/spr/")) return privacySpr(route, state, path.slice("/v1/privacy/spr/".length));
+    if (path === "/v1/privacy/status") {
+      if (!state.session) return json(route, { error: "unauthorized", code: "unauthorized" }, 401);
+      return json(route, { wallet: state.session.wallet, registered: state.privacy.record !== "none", pendingPayouts: state.privacy.pendingPayouts });
+    }
     if (path.startsWith("/img/")) return route.fulfill({ status: 200, headers: { ...cors, "content-type": "image/png" }, body: PNG_1x1 });
     if (path === "/health") return json(route, { ok: true });
     if (path === "/v1/config") return json(route, state.config);
@@ -274,7 +359,7 @@ export async function mockApi(page: Page, state: MockState) {
         case "candles":
           return json(route, []);
         case "holders":
-          return json(route, []);
+          return json(route, state.holderStats);
         case "vault":
           return json(route, {
             coinId: coin.id,
@@ -317,10 +402,9 @@ export async function mockApi(page: Page, state: MockState) {
       const coin = existing ?? makeCoin({ id: "new1", name: r.name, ticker: r.ticker, launchType: r.launchType, status: live ? "pending" : finalStatus });
       if (!existing) state.coins.push(coin);
       if (live) {
-        // custodial: one payment tx (launch fee + dev buy) to the company wallet; the rest happens after confirm
+        // custodial + private: the client pays launch fee + dev buy privately (no unsignedTxs); the rest happens after confirm
         const steps: LaunchStep[] = (["upload", "create_mint", "init_curve", "init_vault", "dev_buy", "finalize"] as const).map((id) => ({ id, status: id === "upload" ? "done" : "idle", signature: null, error: null }));
-        const pay = BigInt(state.config.launchFeeLamports) + BigInt(r.devBuyLamports);
-        const resp: CreateLaunchResponse = { launchId: "launch_new1", coin, steps, unsignedTxs: [buildPaymentTx("launch_new1", pay)] };
+        const resp: CreateLaunchResponse = { launchId: "launch_new1", coin, steps, unsignedTxs: [] };
         return json(route, resp);
       }
       const steps: LaunchStep[] = (["upload", "create_mint", "init_curve", "init_vault", "dev_buy", "finalize"] as const).map((id, i) => ({
@@ -389,9 +473,11 @@ export async function mockApi(page: Page, state: MockState) {
       }
       const id = `int_${b.idempotencyKey.slice(0, 8)}`;
       const existing = state.intents[id];
-      const intent = existing?.intent ?? makeIntent({ ...base, id });
+      const coinMint = state.coins.find((c) => c.id === b.coinId)?.mint ?? null;
+      const intent = existing?.intent ?? makeIntent({ ...base, id, mint: b.side === "sell" ? coinMint : null, payTo: state.config.privacy?.companyShieldedAddress ?? null });
       state.intents[id] = existing ?? { intent, polls: 0 };
-      const resp: IntentResponse = { intent, unsignedTx: buildPaymentTx(id, BigInt(b.amount)), simulated: false };
+      // live: no unsignedTx — the client pays privately (confidential transfer of payAmount to the company)
+      const resp: IntentResponse = { intent, simulated: false };
       return json(route, resp);
     }
     const intentM = path.match(/^\/v1\/intents\/([^/]+)(\/confirm)?$/);
@@ -412,6 +498,8 @@ export async function mockApi(page: Page, state: MockState) {
     if (path === "/v1/entangled") return json(route, []);
     if (path.startsWith("/v1/profiles/")) {
       const wallet = path.split("/").pop() ?? "";
+      // owner-only
+      if (!state.session || state.session.wallet !== wallet) return json(route, { error: "profile is private", code: "forbidden" }, 403);
       const batchOpen = (id: string) => state.batches[id]?.collapsedAt === null;
       return json(route, {
         wallet,
@@ -432,6 +520,8 @@ export function pushWs(state: MockState, e: WsEvent) {
 
 /** Fake Wallet Standard wallet injected before any page script runs. */
 export async function injectWallet(page: Page) {
+  // real Ed25519 signatures from Node (the page never sees the secret key)
+  await page.exposeFunction("__qubitSign", (message: number[]) => signWithWallet(Uint8Array.from(message)));
   await page.addInitScript(
     ({ address, bytes }: { address: string; bytes: number[] }) => {
       type Listener = (props: { accounts?: unknown[] }) => void;
@@ -478,13 +568,38 @@ export async function injectWallet(page: Page) {
           },
           "solana:signMessage": {
             version: "1.0.0",
-            signMessage: async (...inputs: { message: Uint8Array }[]) =>
-              inputs.map((i) => ({ signedMessage: i.message, signature: new Uint8Array(64).fill(7) })),
+            signMessage: async (...inputs: { message: Uint8Array }[]) => {
+              const w = window as unknown as { __qubitSign: (m: number[]) => Promise<number[]>; __qubitSignedMessages?: number[][] };
+              const out = [];
+              for (const i of inputs) {
+                (w.__qubitSignedMessages ??= []).push(Array.from(i.message));
+                out.push({ signedMessage: i.message, signature: Uint8Array.from(await w.__qubitSign(Array.from(i.message))) });
+              }
+              return out;
+            },
           },
           "solana:signTransaction": {
             version: "1.0.0",
-            supportedTransactionVersions: ["legacy", 0],
-            signTransaction: async (...inputs: { transaction: Uint8Array }[]) => inputs.map((i) => ({ signedTransaction: i.transaction })),
+            supportedTransactionVersions: ["legacy", 0, 1],
+            // records what it was asked to sign, then really signs as the fee payer (signature slot 0).
+            // v1 wire = message first, signatures last; legacy/v0 = compact-u16 count + signatures first.
+            signTransaction: async (...inputs: { transaction: Uint8Array }[]) => {
+              const w = window as unknown as { __qubitSigned?: string[]; __qubitSign: (m: number[]) => Promise<number[]> };
+              const out = [];
+              for (const i of inputs) {
+                const tx = new Uint8Array(i.transaction);
+                (w.__qubitSigned ??= []).push(btoa(String.fromCharCode(...tx)));
+                const v1 = (tx[0]! & 0x80) !== 0;
+                const count = v1 ? tx[1]! : tx[0]!; // tests only use < 128 signatures
+                const msgStart = v1 ? 0 : 1 + count * 64;
+                const msgEnd = v1 ? tx.length - count * 64 : tx.length;
+                const sigAt = v1 ? msgEnd : 1;
+                const sig = await w.__qubitSign(Array.from(tx.subarray(msgStart, msgEnd)));
+                tx.set(sig, sigAt);
+                out.push({ signedTransaction: tx });
+              }
+              return out;
+            },
           },
           "solana:signAndSendTransaction": {
             version: "1.0.0",
@@ -507,6 +622,27 @@ export async function injectWallet(page: Page) {
     },
     { address: WALLET, bytes: WALLET_BYTES },
   );
+}
+
+/**
+ * Replace the Privacy Rings SDK boundary with the e2e test double (only honored by NEXT_PUBLIC_E2E=1 builds).
+ * The double still drives the real wallet bridge (signMessage + raw signTransaction).
+ */
+export async function injectPrivacyDouble(page: Page, cfg: Partial<PrivacyDoubleConfigShape> = {}) {
+  const full: PrivacyDoubleConfigShape = { registered: true, balances: {}, signature: FAKE_SEND_SIG, calls: [], ...cfg };
+  await page.addInitScript((c: PrivacyDoubleConfigShape) => {
+    (window as unknown as { __QUBIT_PRIVACY_DOUBLE__: PrivacyDoubleConfigShape }).__QUBIT_PRIVACY_DOUBLE__ = c;
+  }, full);
+}
+
+export async function privacyDoubleCalls(page: Page): Promise<PrivacyDoubleConfigShape["calls"]> {
+  return page.evaluate(() => (window as unknown as { __QUBIT_PRIVACY_DOUBLE__?: { calls: PrivacyDoubleConfigShape["calls"] } }).__QUBIT_PRIVACY_DOUBLE__?.calls ?? []);
+}
+
+/** Enable the private wallet from the first gate on the page. */
+export async function enablePrivateWallet(page: Page) {
+  await page.getByTestId("enable-private-wallet").first().click();
+  await expect(page.getByTestId("private-wallet-required")).toHaveCount(0);
 }
 
 /** Connect the fake wallet through the custom modal; SIWS runs automatically. */

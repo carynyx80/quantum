@@ -8,6 +8,7 @@ import { MemoryStore } from "../src/store/memory.js";
 import { assertLiveMoney, liveMoneyStatus } from "../src/services/guards.js";
 import { _resetCompanyWalletCache, companySecretEnvName, hasCompanySecret } from "../src/wallet/company.js";
 import { makeApp, signIn } from "./helpers.js";
+import { FakeRing } from "./fakeRing.js";
 
 const KP = Keypair.generate();
 const SECRET = bs58.encode(KP.secretKey);
@@ -21,8 +22,17 @@ describe("paper/live guards & secret hygiene", () => {
     expect(() => assertLiveMoney(t.ctx)).toThrow(/refused/);
   });
 
-  it("live mode requires secret AND healthy recon", async () => {
+  it("live mode without the privacy ring refuses live money (no public fallback)", async () => {
+    process.env[companySecretEnvName] = SECRET;
+    _resetCompanyWalletCache();
     const t = await makeApp({ MODE: "live", COMPANY_WALLET_ADDRESS: KP.publicKey.toBase58() });
+    t.ctx.recon.healthy = true;
+    expect(liveMoneyStatus(t.ctx)).toMatchObject({ ok: false });
+    expect(liveMoneyStatus(t.ctx).reason).toMatch(/HELIUS_API_KEY not configured/);
+  });
+
+  it("live mode requires secret AND healthy recon", async () => {
+    const t = await makeApp({ MODE: "live", COMPANY_WALLET_ADDRESS: KP.publicKey.toBase58() }, { privacy: new FakeRing(KP.publicKey.toBase58()) });
     expect(liveMoneyStatus(t.ctx).reason).toMatch(/SECRET_KEY not configured/);
     process.env[companySecretEnvName] = SECRET;
     _resetCompanyWalletCache();

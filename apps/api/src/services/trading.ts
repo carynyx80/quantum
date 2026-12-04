@@ -6,7 +6,7 @@ import type { Ctx } from "../context.js";
 import { HttpError, fmtPrice, paperSig, paperSlot, parseLamports } from "../lib/util.js";
 import type { Store } from "../store/store.js";
 import type { CoinRec, IntentRec, PayoutRec, TradeRec, TradeSource } from "../store/types.js";
-import { curveOf, curvePatch, refreshScore, toCoin, toTrade } from "./coins.js";
+import { curveOf, curvePatch, refreshScore, toCoin, publicTradeEvent } from "./coins.js";
 import { assertNotPaused } from "./guards.js";
 import { A, cr, dr, feeLines, post } from "./ledger.js";
 import {
@@ -159,8 +159,8 @@ export async function trade(ctx: Ctx, wallet: string, req: TradeRequest): Promis
   const minOut = (expected * BigInt(10_000 - req.slippageBps)) / 10_000n;
 
   if (ctx.config.mode === "live") {
-    assertLiveIntake(ctx);
     pk(wallet);
+    await assertLiveIntake(ctx, wallet);
     if (!coin.mint) throw new HttpError(409, "no_mint", "coin mint not known yet");
     if (req.side === "buy" && amount < ctx.config.minPaymentLamports) throw new HttpError(400, "too_small", `minimum buy is ${ctx.config.minPaymentLamports} lamports`);
     if (expected === 0n) throw new HttpError(400, "too_small", "amount too small");
@@ -213,7 +213,7 @@ export async function trade(ctx: Ctx, wallet: string, req: TradeRequest): Promis
 async function publishTrades(ctx: Ctx, trades: (TradeRec | null)[]): Promise<void> {
   for (const t of trades) {
     if (!t) continue;
-    ctx.hub.broadcast({ type: "trade", trade: toTrade(t) });
+    ctx.hub.broadcast(publicTradeEvent(t));
     const updated = await refreshScore(ctx, t.coinId);
     if (updated) ctx.hub.broadcast({ type: "coin.updated", coin: await toCoin(ctx, updated) });
   }

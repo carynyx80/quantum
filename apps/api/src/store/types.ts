@@ -141,9 +141,10 @@ export interface LedgerEntryRec {
   createdAt: Date;
 }
 
-export type PayoutStatus = "pending" | "sending" | "paid" | "failed";
+/** awaiting_registration: live recipient has no registered private wallet yet; released to pending when they register */
+export type PayoutStatus = "pending" | "awaiting_registration" | "sending" | "paid" | "failed";
 export type PayoutKind = "reward" | "buy_fill" | "sell_proceeds" | "refund" | "superposition_fill" | "vault_withdrawal";
-/** An outbound transfer from the company wallet, sent by the single-flight TxSender. */
+/** An outbound CONFIDENTIAL transfer from the company shielded address (live), sent by the single-flight TxSender. */
 export interface PayoutRec {
   id: string;
   idempotencyKey: string;

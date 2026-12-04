@@ -11,19 +11,20 @@ import {
   type CreateLaunchRequest,
   type CreateLaunchResponse,
   type EntangledPair,
-  type Holder,
+  type HolderStats,
   type Intent,
   type IntentResponse,
   type LaunchStepId,
   type PlatformConfig,
   type PlatformStats,
+  type PrivacyStatus,
+  type PublicTrade,
   type Profile as SharedProfile,
   type QuoteRequest,
   type QuoteResponse,
   type RewardsSummary,
   type SessionUser,
   type SuperpositionBatch,
-  type Trade,
   type TradeRequest,
   type TxResponse,
   type Vault,
@@ -115,7 +116,17 @@ export async function request<T>(path: string, opts: RequestOpts = {}): Promise<
 }
 
 export const isAbort = (e: unknown) => e instanceof ApiError && e.code === "cancelled";
-export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong");
+/** API error codes with a friendlier message than the server text. */
+const API_FRIENDLY: Record<string, string> = {
+  privacy_unavailable: "Private payments are temporarily unavailable. Nothing was charged; try again shortly.",
+  privacy_not_registered: "Enable your private wallet first: QUBIT only pays and accepts registered private wallets.",
+  privacy_simulated: "Paper mode: Privacy Rings are simulated, so there is no on-chain private wallet.",
+  upstream_unavailable: "The privacy network is unreachable right now. Try again shortly.",
+  method_not_allowed: "That request isn't allowed through QUBIT's privacy proxy.",
+  batch_not_allowed: "That request isn't allowed through QUBIT's privacy proxy.",
+};
+export const errorMessage = (e: unknown) =>
+  e instanceof ApiError && API_FRIENDLY[e.code] ? API_FRIENDLY[e.code]! : e instanceof Error ? e.message : "Something went wrong";
 
 /** Accept either a bare array or a paged envelope ({items|data|coins|...}). */
 function list<T>(v: unknown, ...keys: string[]): T[] {
@@ -147,6 +158,32 @@ function normalizeIntentResponse(v: IntentResponse): IntentResponse {
   if (!isRecord(v) || !isRecord(v.intent) || typeof v.intent.id !== "string") throw new ApiError("Unexpected intent response from API", 502, "bad_intent");
   const settlementSignatures = Array.isArray(v.intent.settlementSignatures) ? v.intent.settlementSignatures : [];
   return { ...v, intent: { ...v.intent, settlementSignatures }, simulated: v.simulated === true };
+}
+
+const str = (v: unknown): string | null => (typeof v === "string" ? v : typeof v === "number" ? String(v) : null);
+const numOrNull = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+/** Normalize a trade row to the public shape. Any wallet field the server (or a WS event) carries is dropped. */
+export function toPublicTrade(v: unknown): PublicTrade | null {
+  if (!isRecord(v)) return null;
+  const id = str(v.id) ?? str(v.signature);
+  const side = v.side === "buy" || v.side === "sell" ? v.side : null;
+  const coinId = str(v.coinId);
+  if (!id || !side || !coinId) return null;
+  return {
+    id,
+    coinId,
+    side,
+    solLamports: str(v.solLamports) ?? "0",
+    tokenAmount: str(v.tokenAmount) ?? "0",
+    priceSol: str(v.priceSol) ?? "0",
+    blockTime: str(v.blockTime) ?? new Date(0).toISOString(),
+  };
+}
+
+function toHolderStats(v: unknown): HolderStats {
+  const r = isRecord(v) ? (isRecord(v.stats) ? v.stats : v) : {};
+  return { holderCount: numOrNull(r.holderCount), top10Pct: numOrNull(r.top10Pct), devVaultPct: numOrNull(r.devVaultPct) };
 }
 
 export const api = {
@@ -184,9 +221,11 @@ export const api = {
     return { items: list<Coin>(v, "coins"), nextCursor };
   },
   coin: (id: string) => request<Coin | { coin: Coin }>(API.coin(id)).then((v) => unwrap<Coin>(v, "coin")),
-  coinTrades: (id: string) => request<unknown>(API.coinTrades(id)).then((v) => list<Trade>(v, "trades")),
+  /** Public trade feed: no wallet addresses (privacy). */
+  coinTrades: (id: string) => request<unknown>(API.coinTrades(id)).then((v) => list<unknown>(v, "trades").map(toPublicTrade).filter((t): t is PublicTrade => t !== null)),
   coinCandles: (id: string, res: "1m" | "5m" | "1h") => request<unknown>(API.coinCandles(id), { query: { res } }).then((v) => list<Candle>(v, "candles")),
-  coinHolders: (id: string) => request<unknown>(API.coinHolders(id)).then((v) => list<Holder>(v, "holders")),
+  /** Aggregate holder stats only (no address list). */
+  coinHolders: (id: string) => request<unknown>(API.coinHolders(id)).then(toHolderStats),
   async coinVault(id: string): Promise<VaultView | null> {
     try {
       return unwrap<VaultView>(await request<unknown>(API.coinVault(id)), "vault");
@@ -239,10 +278,11 @@ export const api = {
       wallet,
       created: list<Coin>(r.created ?? []),
       holdings: list<Profile["holdings"][number]>(r.holdings ?? []),
-      trades: list<Trade>(r.trades ?? []),
+      trades: list<Profile["trades"][number]>(r.trades ?? []),
       openCommits: list<Commit>(r.openCommits ?? []),
     };
   },
+  privacyStatus: () => request<PrivacyStatus>(API.privacyStatus),
   rewards: (wallet: string) => request<RewardsSummary>(API.rewards(wallet)),
   rewardsClaim: (idempotencyKey: string) => request<ClaimResponse>(API.rewardsClaim, { method: "POST", body: { idempotencyKey } }),
 

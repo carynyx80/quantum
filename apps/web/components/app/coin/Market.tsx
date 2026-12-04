@@ -1,14 +1,14 @@
 "use client";
-import type { Candle, Coin, QuantumScoreBreakdown, Trade } from "@qubit/shared";
+import type { Candle, Coin, PublicTrade, QuantumScoreBreakdown } from "@qubit/shared";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { api } from "@/lib/api";
-import { formatPrice, formatTokens, lamportsToSol, shortAddr, timeAgo } from "@/lib/format";
+import { api, toPublicTrade } from "@/lib/api";
+import { formatPrice, formatTokens, lamportsToSol, timeAgo } from "@/lib/format";
 import { useAsync, useNow } from "@/lib/hooks";
 import { useWsEvents } from "@/lib/ws";
 import { IconAlert } from "../Icons";
-import { Badge, Card, CloneBadge, ErrorState, SectionTitle, Skeleton, TxLink } from "../ui";
+import { Badge, Card, CloneBadge, ErrorState, SectionTitle, Skeleton, Stat } from "../ui";
 
 const CandleChart = dynamic(() => import("../CandleChart"), { ssr: false, loading: () => <Skeleton className="h-[320px] w-full" /> });
 const DualLineChart = dynamic(() => import("../CandleChart").then((m) => m.DualLineChart), { ssr: false, loading: () => <Skeleton className="h-[300px] w-full" /> });
@@ -69,17 +69,19 @@ export function EntangledChart({ a, b }: { a: { id: string; label: string }; b: 
   );
 }
 
-export function TradesFeed({ coin, simulated }: { coin: Coin; simulated: boolean }) {
+/** Public trade feed. Wallets are never shown (Helius Privacy Rings): side, size, price and time only. */
+export function TradesFeed({ coin }: { coin: Coin }) {
   const { data, error, loading, reload, setData } = useAsync(() => api.coinTrades(coin.id), `trades:${coin.id}`);
   const now = useNow(5000);
   useWsEvents((e) => {
     if (e.type === "trade" && e.trade.coinId === coin.id) {
-      setData((d) => [e.trade, ...(d ?? []).filter((t) => t.signature !== e.trade.signature)].slice(0, 100));
+      const t = toPublicTrade(e.trade); // strips any wallet field
+      if (t) setData((d) => [t, ...(d ?? []).filter((x) => x.id !== t.id)].slice(0, 100));
     }
   });
   return (
     <Card>
-      <SectionTitle>Trades</SectionTitle>
+      <SectionTitle right={<span className="text-[10px] uppercase tracking-widest text-ash">Wallets private</span>}>Trades</SectionTitle>
       {error ? (
         <ErrorState error={error} onRetry={reload} compact />
       ) : loading && !data ? (
@@ -88,15 +90,12 @@ export function TradesFeed({ coin, simulated }: { coin: Coin; simulated: boolean
         <p className="py-6 text-center text-sm text-ash">No trades yet.</p>
       ) : (
         <ul className="qb-scroll-y max-h-[360px] divide-y divide-fg/[0.06] overflow-y-auto text-xs" data-testid="trades-feed">
-          {data.map((t: Trade) => (
-            <li key={t.signature} className="grid grid-cols-[52px_1fr_1fr_auto] items-center gap-2 py-2 font-mono">
+          {data.map((t: PublicTrade) => (
+            <li key={t.id} className="grid grid-cols-[52px_1fr_1fr_auto] items-center gap-2 py-2 font-mono" data-testid="trade-row">
               <span className={t.side === "buy" ? "font-bold" : "text-ash"}>{t.side === "buy" ? "BUY" : "SELL"}</span>
               <span>{lamportsToSol(t.solLamports, 3)} SOL</span>
-              <span className="truncate text-ash">{formatTokens(t.tokenAmount, 0)} · {shortAddr(t.wallet)}{t.isSniper ? " · sniper" : ""}</span>
-              <span className="flex items-center gap-2 text-ash">
-                {now ? timeAgo(t.blockTime, now) : ""}
-                <TxLink sig={t.signature} simulated={simulated} />
-              </span>
+              <span className="truncate text-ash">{formatTokens(t.tokenAmount, 0)} @ {formatPrice(t.priceSol)}</span>
+              <span className="text-ash">{now ? timeAgo(t.blockTime, now) : ""}</span>
             </li>
           ))}
         </ul>
@@ -105,28 +104,27 @@ export function TradesFeed({ coin, simulated }: { coin: Coin; simulated: boolean
   );
 }
 
+const pct = (v: number | null) => (v === null ? "—" : `${(v * 100).toFixed(1)}%`);
+
+/** Holder concentration without an address list (balances are private). */
 export function HoldersList({ coin }: { coin: Coin }) {
   const { data, error, loading, reload } = useAsync(() => api.coinHolders(coin.id), `holders:${coin.id}`);
   return (
-    <Card>
-      <SectionTitle right={<span className="font-mono text-xs text-ash">{coin.holders ?? "—"}</span>}>Holders</SectionTitle>
+    <Card data-testid="holder-stats">
+      <SectionTitle right={<span className="text-[10px] uppercase tracking-widest text-ash">Balances private</span>}>Holders</SectionTitle>
       {error ? (
         <ErrorState error={error} onRetry={reload} compact />
       ) : loading && !data ? (
-        <div className="space-y-2">{Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-6 w-full" />)}</div>
-      ) : !data?.length ? (
-        <p className="py-6 text-center text-sm text-ash">No holders indexed yet.</p>
-      ) : (
-        <ol className="space-y-1.5 text-xs">
-          {data.slice(0, 20).map((h, i) => (
-            <li key={h.wallet} className="flex items-center gap-2 font-mono">
-              <span className="w-5 text-ash">{i + 1}</span>
-              <span className="flex-1 truncate">{shortAddr(h.wallet, 5)}</span>
-              <span className="text-ash">{formatTokens(h.amount, 0)}</span>
-              <span className="w-14 text-right">{h.pct.toFixed(2)}%</span>
-            </li>
-          ))}
-        </ol>
+        <Skeleton className="h-12 w-full" />
+      ) : !data ? null : (
+        <>
+          <div className="grid grid-cols-3 gap-3">
+            <Stat label="Holders" value={data.holderCount ?? coin.holders ?? "—"} testId="holder-count" />
+            <Stat label="Top 10" value={pct(data.top10Pct)} testId="holder-top10" />
+            <Stat label="Dev vault" value={pct(data.devVaultPct)} testId="holder-devvault" />
+          </div>
+          <p className="mt-3 text-[11px] text-ash">Individual holders and amounts are private (Helius Privacy Rings). Only counts and concentration are published.</p>
+        </>
       )}
     </Card>
   );

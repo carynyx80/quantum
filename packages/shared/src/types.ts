@@ -187,6 +187,7 @@ export interface PlatformConfig {
   paused: { global: boolean; launches: boolean; payouts: boolean; batches: boolean };
   companyWallet: string | null;
   tokenMint: string | null;
+  privacy: import("./privacy.js").PrivacyConfig;
 }
 
 export interface SessionUser { wallet: string; isAdmin: boolean }
@@ -236,14 +237,14 @@ export type WsEvent =
   | { type: "coin.updated"; coin: Coin }
   | { type: "batch.updated"; batch: SuperpositionBatch }
   | { type: "batch.collapsed"; batch: SuperpositionBatch; mint: string }
-  | { type: "trade"; trade: Trade }
+  | { type: "trade"; trade: import("./privacy.js").PublicTrade }
   | { type: "vault.withdrawal"; withdrawal: VaultWithdrawal }
   | { type: "stats"; stats: PlatformStats };
 
 export interface CoinListResponse { items: Coin[]; nextCursor: string | null }
 export interface Payout {
   id: string; wallet: string; lamports: string;
-  status: "queued" | "sending" | "paid" | "failed" | "review";
+  status: "pending" | "queued" | "awaiting_registration" | "sending" | "paid" | "failed" | "review";
   signature: string | null; createdAt: string; updatedAt: string; error: string | null;
 }
 export interface ClaimResponse { payout: Payout }

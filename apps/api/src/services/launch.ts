@@ -13,12 +13,13 @@ import type { BatchRec, CoinRec, IntentRec, LaunchRec } from "../store/types.js"
 import { cloneStatusForNew, normalizeName, normalizeTicker } from "./clone.js";
 import { curvePatch, publishCoin, refreshScore, toCoin } from "./coins.js";
 import { assertNotPaused, effective } from "./guards.js";
-import { assertLiveIntake, buildIntentTx, confirmIntent, newIntentRec, registerSettler, toIntent, type SettleResult } from "./intents.js";
+import { assertLiveIntake, confirmIntent, newIntentRec, registerSettler, toIntent, type SettleResult } from "./intents.js";
 import { A, cr, dr, feeLines, post } from "./ledger.js";
 import {
   companyKey, createMintIxs, custodyId, metadataAndSupplyIxs, metadataPda, minLaunchCostLamports, mintAddressFor, mintSeed, pk, revokeIxs,
 } from "./solana.js";
 import { executeBuy } from "./trading.js";
+import { shieldCustody } from "./privacy.js";
 
 const ENTANGLE_DURATION_MS = 7 * 86_400_000;
 const STEP_IDS: LaunchStepId[] = ["upload", "create_mint", "init_curve", "init_vault", "dev_buy", "finalize"];
@@ -60,9 +61,10 @@ async function response(ctx: Ctx, l: LaunchRec, s: Store = ctx.store): Promise<L
   if (ctx.config.mode === "live" && l.intentId) {
     const r = await s.getIntent(l.intentId);
     if (r) {
-      intent = toIntent(r);
-      // ONE payment tx (launch fee + dev buy), rebuilt with a fresh blockhash while still payable
-      unsignedTxs = r.status === "awaiting_payment" && ctx.now() < r.expiresAt ? [await buildIntentTx(ctx, r)] : [];
+      // live: the client pays launch fee + dev buy as ONE confidential transfer (intent.payAmount SOL -> intent.payTo);
+      // the server never builds the payment tx
+      intent = toIntent(r, ctx.privacy.companyShieldedAddress);
+      unsignedTxs = [];
     }
   }
   return { launchId: l.id, coin: await toCoin(ctx, c, s), steps: l.steps, unsignedTxs, ...(intent ? { intent } : {}) };
@@ -84,8 +86,8 @@ export async function createLaunch(ctx: Ctx, wallet: string, body: unknown): Pro
   await assertNotPaused(ctx, "launches");
   const live = ctx.config.mode === "live";
   if (live) {
-    assertLiveIntake(ctx);
     pk(wallet);
+    await assertLiveIntake(ctx, wallet);
     if (Buffer.byteLength(req.metadataUri, "utf8") > 200) throw new HttpError(400, "bad_uri", "metadataUri must be <= 200 bytes (Metaplex limit)");
   }
   const eff = await effective(ctx);
@@ -397,5 +399,9 @@ export async function ensureMintLive(ctx: Ctx, coinId: string): Promise<string> 
   const fin = await ctx.rpc.mintAuthorities(mintStr);
   if (fin.mintAuthority !== null || fin.freezeAuthority !== null) throw new Error("mint/freeze authority still set after revoke");
   if (BigInt(fin.supply) !== TOKEN_TOTAL_SUPPLY) throw new Error(`unexpected supply ${fin.supply}`);
+  // privacy: move the custodied supply into the company shielded balance (creates the mint's ring interface)
+  try { await shieldCustody(ctx, mintStr); } catch (e) {
+    ctx.alert(`shielding custody of ${mintStr} failed (retried on resume / topped up per payout): ${e instanceof Error ? e.message.slice(0, 200) : "unknown"}`, { coinId });
+  }
   return mintStr;
 }

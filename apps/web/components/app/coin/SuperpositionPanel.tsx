@@ -9,6 +9,8 @@ import { useWsEvents } from "@/lib/ws";
 import { CustodialNotice } from "../Custodial";
 import { IconAlert, IconSuperposition } from "../Icons";
 import { IntentStatusLine } from "../IntentStatus";
+import { PrivateWalletRequired } from "../privacy/PrivateWalletRequired";
+import { usePrivateWallet } from "../privacy/PrivateWalletProvider";
 import { useSession } from "../SessionProvider";
 import { useToast } from "../Toast";
 import { useWalletModal } from "../WalletProviders";
@@ -34,6 +36,8 @@ export function SuperpositionPanel({ coin, config, onCollapsed }: { coin: Coin; 
   const { setOpen } = useWalletModal();
   const toast = useToast();
   const flow = useIntentFlow();
+  const pw = usePrivateWallet();
+  const privateReady = pw.ready && !pw.unavailableReason;
   const busy = flow.busy;
   const [amount, setAmount] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
@@ -90,6 +94,7 @@ export function SuperpositionPanel({ coin, config, onCollapsed }: { coin: Coin; 
     if (lamports === null || lamports <= 0n) return setFormError("Enter a valid SOL amount (max 9 decimals).");
     if (remaining !== null && lamports > remaining) return setFormError(`Over your per-wallet cap. You can commit up to ${lamportsToSol(remaining)} SOL.`);
     if (busy) return;
+    if (!privateReady) return setFormError("Enable your private wallet first.");
     try {
       const intent = await flow.run((idempotencyKey) => api.commit({ coinId: coin.id, lamports: lamports.toString(), idempotencyKey }));
       if (!intent) return; // error shown in the status line
@@ -136,10 +141,11 @@ export function SuperpositionPanel({ coin, config, onCollapsed }: { coin: Coin; 
           )}
           {session ? (
             <form onSubmit={submit} className="mt-4 space-y-2" data-testid="commit-form">
+              <PrivateWalletRequired action="commit" />
               <label className="label" htmlFor="commit-amt">Commit SOL</label>
               <div className="flex gap-2">
                 <input id="commit-amt" className="input font-mono" inputMode="decimal" placeholder="0.5" value={amount} onChange={(e) => setAmount(e.target.value)} disabled={busy || !!paused} />
-                <button className="btn-primary shrink-0" disabled={busy || !amount || !!paused} data-testid="commit-submit">{busy ? (flow.state.stage === "signing" ? "Approve…" : flow.state.stage === "verifying" ? "Verifying…" : "Committing…") : "Commit"}</button>
+                <button className="btn-primary shrink-0" disabled={busy || !amount || !!paused || !privateReady} data-testid="commit-submit">{busy ? (flow.state.stage === "signing" ? "Paying…" : flow.state.stage === "verifying" ? "Verifying…" : "Committing…") : "Commit"}</button>
               </div>
               <p className="text-xs text-ash">
                 You&apos;ve committed {lamportsToSol(myLamports)} SOL{remaining !== null ? ` · ${lamportsToSol(remaining)} SOL left under cap` : ""}. All commits clear together at one price — no sniping.
