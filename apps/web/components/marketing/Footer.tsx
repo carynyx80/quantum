@@ -1,9 +1,8 @@
+import { X_URL } from "@/lib/env";
 import Image from "next/image";
 import Link from "next/link";
 import { BetaBadge } from "./BetaBadge";
 
-// Placeholder handle; replace with the official AGORAND account before launch.
-const X_URL = "https://x.com/agorand";
 
 export function Footer() {
   return (
@@ -16,7 +15,7 @@ export function Footer() {
         </div>
         <nav aria-label="Footer" className="flex flex-wrap items-center gap-2 text-sm text-ash">
           <a href={X_URL} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] items-center rounded-full px-3 hover:text-fg">
-            X / Twitter
+            X · @agorand_xyz
           </a>
           <a href="#faq" className="inline-flex min-h-[44px] items-center rounded-full px-3 hover:text-fg">FAQ</a>
           <Link href="/enter" className="inline-flex min-h-[44px] items-center rounded-full px-3 hover:text-fg">Enter App</Link>

@@ -33,3 +33,7 @@ export const RPC_URL: string = process.env.NEXT_PUBLIC_RPC_URL || `${API_URL}/v1
 export const AUDITED = process.env.NEXT_PUBLIC_AUDITED === "true";
 
 export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "";
+
+/** Official X account */
+export const X_HANDLE = "@agorand_xyz";
+export const X_URL = "https://x.com/agorand_xyz";

@@ -21,7 +21,7 @@ export const metadata: Metadata = {
   applicationName: "AGORAND",
   icons: { icon: "/logo.png", apple: "/logo.png" },
   openGraph: { title: TITLE, description: DESCRIPTION, siteName: "AGORAND", type: "website", images: ["/logo.png"] },
-  twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION, images: ["/logo.png"] },
+  twitter: { card: "summary_large_image", site: "@agorand_xyz", creator: "@agorand_xyz", title: TITLE, description: DESCRIPTION, images: ["/logo.png"] },
 };
 
 export const viewport: Viewport = { themeColor: "#0A0A0A", colorScheme: "dark", width: "device-width", initialScale: 1 };

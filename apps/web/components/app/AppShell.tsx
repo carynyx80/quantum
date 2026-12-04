@@ -1,5 +1,7 @@
 "use client";
 import { SIDEBAR_ITEMS } from "@qubit/shared";
+import { XIcon } from "@/components/icons/XIcon";
+import { X_HANDLE, X_URL } from "@/lib/env";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -77,6 +79,16 @@ function Nav({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () =>
           </Link>
         );
       })}
+      <a
+        href={X_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={collapsed ? `Follow ${X_HANDLE}` : undefined}
+        className={`qb-rail-link group mt-2 flex min-h-[44px] items-center gap-3 rounded-2xl border-t border-fg/[0.06] px-3 pt-1 text-sm text-ash transition-colors hover:bg-fg/[0.04] hover:text-fg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ash-light ${collapsed ? "justify-center px-0" : ""}`}
+      >
+        <XIcon className="h-[18px] w-[18px] shrink-0 opacity-70 transition-opacity group-hover:opacity-100" />
+        <span className={collapsed ? "sr-only" : "truncate"}>Follow {X_HANDLE}</span>
+      </a>
     </nav>
   );
 }

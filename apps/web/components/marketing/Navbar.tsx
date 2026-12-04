@@ -1,6 +1,8 @@
 import Image from "next/image";
 import Link from "next/link";
 import { BetaBadge } from "./BetaBadge";
+import { XIcon } from "@/components/icons/XIcon";
+import { X_HANDLE, X_URL } from "@/lib/env";
 
 const LINKS = [
   { href: "#privacy", label: "Privacy" },
@@ -31,6 +33,16 @@ export function Navbar() {
         </ul>
         <div className="flex items-center gap-3">
           <BetaBadge className="hidden sm:inline-flex" />
+          <a
+            href={X_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Agorand on X (${X_HANDLE})`}
+            title={X_HANDLE}
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ash transition-colors hover:bg-fg/[0.06] hover:text-fg"
+          >
+            <XIcon className="h-[18px] w-[18px]" />
+          </a>
           <Link href="/enter" className="btn-primary px-6">
             Enter App
           </Link>
