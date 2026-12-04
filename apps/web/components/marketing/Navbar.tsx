@@ -3,23 +3,24 @@ import Link from "next/link";
 import { BetaBadge } from "./BetaBadge";
 
 const LINKS = [
+  { href: "#privacy", label: "Privacy" },
   { href: "#superposition", label: "Superposition" },
   { href: "#vaults", label: "Vaults" },
-  { href: "#clone-shield", label: "Clone Shield" },
+  { href: "#entangled", label: "Entangled" },
   { href: "#score", label: "Score" },
-  { href: "#token", label: "$QUBIT" },
+  { href: "#token", label: "$AGORAND" },
   { href: "#faq", label: "FAQ" },
 ];
 
 export function Navbar() {
   return (
-    <header className="sticky top-0 z-50 border-b border-fg/[0.06] bg-black/70 backdrop-blur-xl">
+    <header className="fixed inset-x-0 top-0 z-50 bg-gradient-to-b from-black/80 to-black/30 backdrop-blur-md">
       <nav aria-label="Primary" className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
-        <Link href="/" className="flex min-h-[44px] items-center gap-2.5" aria-label="QUBIT home">
+        <Link href="/" className="flex min-h-[44px] items-center gap-2.5" aria-label="AGORAND home">
           <Image src="/logo.png" alt="" width={28} height={28} priority className="rounded-md" />
-          <span className="text-sm font-semibold tracking-[0.2em]">QUBIT</span>
+          <span className="font-display text-sm font-semibold tracking-[0.24em]">AGORAND</span>
         </Link>
-        <ul className="hidden items-center gap-1 lg:flex">
+        <ul className="hidden items-center gap-0.5 lg:flex">
           {LINKS.map((l) => (
             <li key={l.href}>
               <a href={l.href} className="inline-flex min-h-[44px] items-center rounded-full px-3 text-sm text-ash transition-colors hover:text-fg">

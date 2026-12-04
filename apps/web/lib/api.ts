@@ -119,11 +119,11 @@ export const isAbort = (e: unknown) => e instanceof ApiError && e.code === "canc
 /** API error codes with a friendlier message than the server text. */
 const API_FRIENDLY: Record<string, string> = {
   privacy_unavailable: "Private payments are temporarily unavailable. Nothing was charged; try again shortly.",
-  privacy_not_registered: "Enable your private wallet first: QUBIT only pays and accepts registered private wallets.",
+  privacy_not_registered: "Enable your private wallet first: AGORAND only pays and accepts registered private wallets.",
   privacy_simulated: "Paper mode: Privacy Rings are simulated, so there is no on-chain private wallet.",
   upstream_unavailable: "The privacy network is unreachable right now. Try again shortly.",
-  method_not_allowed: "That request isn't allowed through QUBIT's privacy proxy.",
-  batch_not_allowed: "That request isn't allowed through QUBIT's privacy proxy.",
+  method_not_allowed: "That request isn't allowed through AGORAND's privacy proxy.",
+  batch_not_allowed: "That request isn't allowed through AGORAND's privacy proxy.",
 };
 export const errorMessage = (e: unknown) =>
   e instanceof ApiError && API_FRIENDLY[e.code] ? API_FRIENDLY[e.code]! : e instanceof Error ? e.message : "Something went wrong";

@@ -40,7 +40,7 @@ export function LaunchStepper({
   return (
     <ol className="space-y-2" data-testid="launch-stepper">
       {steps.map((s, i) => (
-        <li key={s.id} data-testid={`step-${s.id}`} data-status={s.status} className={`flex items-start gap-3 rounded-xl p-3 ${s.status === "error" ? "border-2 border-fg" : "border border-fg/10"}`}>
+        <li key={s.id} data-testid={`step-${s.id}`} data-status={s.status} className={`flex items-start gap-3 rounded-2xl p-3 ${s.status === "error" ? "bg-fg/[0.04] ring-2 ring-inset ring-fg" : s.status === "running" ? "qb-shimmer bg-fg/[0.04]" : "bg-fg/[0.02]"}`}>
           <span
             className={`grid h-7 w-7 shrink-0 place-items-center rounded-full font-mono text-xs ${
               s.status === "done" ? "bg-fg text-black" : s.status === "running" ? "border-2 border-fg qb-superpose" : s.status === "error" ? "border-2 border-fg" : "border border-fg/20 text-ash"

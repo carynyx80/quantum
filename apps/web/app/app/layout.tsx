@@ -4,7 +4,7 @@ import WalletProviders from "@/components/app/WalletProviders";
 import "@/components/app/app.css";
 
 export const metadata: Metadata = {
-  title: { default: "App", template: "%s · QUBIT" },
+  title: { default: "App", template: "%s · AGORAND" },
   robots: { index: false },
 };
 

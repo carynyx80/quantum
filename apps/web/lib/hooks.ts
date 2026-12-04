@@ -101,4 +101,17 @@ export const storage = {
       /* ignore */
     }
   },
+  /**
+   * Read `key`; if absent, read the pre-rename `legacyKey` (AGORAND → AGORAND) once, move it to `key`
+   * and drop the legacy entry. Keeps in-flight launch drafts / idempotency keys so nothing is paid twice.
+   */
+  getMigrated(key: string, legacyKey: string, session = false): string | null {
+    const v = storage.get(key, session);
+    if (v !== null) return v;
+    const old = storage.get(legacyKey, session);
+    if (old === null) return null;
+    storage.set(key, old, session);
+    storage.remove(legacyKey, session);
+    return old;
+  },
 };

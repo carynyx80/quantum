@@ -38,7 +38,7 @@ export interface PrivateWalletCtx {
   enable: () => Promise<void>;
   refresh: () => Promise<void>;
   lock: () => void;
-  /** pay QUBIT privately: deposit shortfall (with consent) -> confidential transfer to the company's shielded address */
+  /** pay AGORAND privately: deposit shortfall (with consent) -> confidential transfer to the company's shielded address */
   pay: (p: PayParams) => Promise<string>;
   deposit: (p: { mint: string | null; amount: bigint; onProgress?: PrivacyProgress }) => Promise<string>;
   withdraw: (p: { mint: string | null; amount: bigint; onProgress?: PrivacyProgress }) => Promise<string>;
@@ -76,7 +76,8 @@ const Ctx = createContext<PrivateWalletCtx>({
 export const usePrivateWallet = () => useContext(Ctx);
 
 /** paper only: remembers that the simulated private wallet was enabled (nothing secret is ever stored) */
-const paperKey = (wallet: string) => `qubit.pw.paper.${wallet}`;
+const paperKey = (wallet: string) => `agorand:pw.paper.${wallet}`;
+const legacyPaperKey = (wallet: string) => `qubit.pw.paper.${wallet}`;
 
 export function PrivateWalletProvider({ children }: { children: React.ReactNode }) {
   const { config } = useConfig();
@@ -124,7 +125,7 @@ export function PrivateWalletProvider({ children }: { children: React.ReactNode 
       setStatus("off");
       return;
     }
-    if (mode !== "live" && storage.get(paperKey(owner), true) === "1") {
+    if (mode !== "live" && storage.getMigrated(paperKey(owner), legacyPaperKey(owner), true) === "1") {
       void getPrivacyEngine(mode).then(async (engine) => {
         sessionRef.current = await engine.open({ owner, cluster, signMessage: async () => new Uint8Array(64) });
         setStatus("ready");
@@ -234,7 +235,7 @@ export function PrivateWalletProvider({ children }: { children: React.ReactNode 
     async ({ mint, amount, assetLabel, recipient, onProgress }: PayParams) => {
       const { s, signer: sign } = active();
       const payTo = recipient ?? company;
-      if (!payTo) throw new Error("Private payments unavailable: QUBIT's private wallet address isn't configured.");
+      if (!payTo) throw new Error("Private payments unavailable: AGORAND's private wallet address isn't configured.");
       onProgress?.("Reading your private balance…");
       const current = await s.refresh();
       setBalances(current);
@@ -270,7 +271,10 @@ export function PrivateWalletProvider({ children }: { children: React.ReactNode 
     refresh,
     lock: () => {
       lock();
-      if (owner) storage.remove(paperKey(owner), true);
+      if (owner) {
+        storage.remove(paperKey(owner), true);
+        storage.remove(legacyPaperKey(owner), true);
+      }
       setStatus(owner ? "idle" : "off");
     },
     pay,

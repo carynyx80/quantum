@@ -7,7 +7,7 @@ export const metadata: Metadata = { title: "Launch" };
 export default function LaunchPage() {
   return (
     <div>
-      <PageHeader title="Launch" subtitle="Unsnipeable superposition launch, WOTS-sealed dev vault, clone shield. Fixed 1B supply." />
+      <PageHeader eyebrow="New coin" title="Launch" subtitle="Unsnipeable superposition launch, WOTS-sealed dev vault, clone shield. Fixed 1B supply." />
       <LaunchForm />
     </div>
   );

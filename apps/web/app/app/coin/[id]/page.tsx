@@ -7,7 +7,7 @@ import { SuperpositionPanel } from "@/components/app/coin/SuperpositionPanel";
 import { TradePanel } from "@/components/app/coin/TradePanel";
 import { VaultPanel } from "@/components/app/coin/VaultPanel";
 import { IconAlert, IconLock } from "@/components/app/Icons";
-import { AccountLink, Badge, Card, CloneBadge, ErrorState, ScoreBadge, SectionTitle, Skeleton, Stat, StatusBadge } from "@/components/app/ui";
+import { AccountLink, Badge, Card, CloneBadge, ErrorState, Numeral, ScoreBadge, SectionTitle, Skeleton, StatusBadge } from "@/components/app/ui";
 import { api } from "@/lib/api";
 import { formatPrice, formatSolDecimal, shortAddr } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
@@ -30,8 +30,8 @@ export default function CoinPage() {
   if (error) return <ErrorState error={error} onRetry={reload} />;
   if (!coin)
     return (
-      <div className="space-y-4" aria-busy>
-        <div className="flex gap-4">
+      <div className="space-y-6" aria-busy>
+        <div className="flex gap-5">
           <Skeleton className="h-20 w-20 rounded-2xl" />
           <div className="flex-1 space-y-2">
             <Skeleton className="h-7 w-1/2" />
@@ -39,8 +39,8 @@ export default function CoinPage() {
           </div>
         </div>
         <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
-          <Skeleton className="h-[380px]" />
-          <Skeleton className="h-[380px]" />
+          <Skeleton className="h-[380px] rounded-3xl" />
+          <Skeleton className="h-[380px] rounded-3xl" />
         </div>
       </div>
     );
@@ -48,26 +48,26 @@ export default function CoinPage() {
   const superposing = coin.status === "superposition" || coin.status === "collapsing";
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       {(coin.hidden || coin.flagged) && (
-        <p className="flex items-center gap-2 rounded-xl border-2 border-fg p-3 text-sm font-semibold">
+        <p className="surface flex items-center gap-2 !rounded-2xl p-4 text-sm font-semibold !ring-2 !ring-fg/70">
           <IconAlert className="h-4 w-4" /> This coin has been {coin.hidden ? "hidden" : "flagged"} by moderators. Proceed with caution.
         </p>
       )}
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-start">
+      <header className="flex flex-col gap-5 pb-2 sm:flex-row sm:items-start">
         <CoinImage coin={coin} size={80} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight" data-testid="coin-name">{coin.name}</h1>
-            <span className="font-mono text-ash">${coin.ticker}</span>
+            <h1 className="font-display text-4xl font-semibold tracking-tightest sm:text-5xl" data-testid="coin-name">{coin.name}</h1>
+            <span className="font-mono text-sm text-ash">${coin.ticker}</span>
           </div>
-          <div className="mt-2 flex flex-wrap gap-1.5">
+          <div className="mt-3 flex flex-wrap gap-1.5">
             <StatusBadge status={coin.status} />
             <CloneBadge status={coin.cloneStatus} />
             {coin.entangledWith && <Badge variant="outline" data-testid="badge-entangled">Entangled</Badge>}
             <Badge variant="muted">{coin.launchType}</Badge>
           </div>
-          <p className="mt-2 text-xs text-ash" data-testid="coin-mint">
+          <p className="mt-3 text-xs text-ash" data-testid="coin-mint">
             {coin.mint ? (
               <>Mint <AccountLink addr={coin.mint} /></>
             ) : (
@@ -85,25 +85,25 @@ export default function CoinPage() {
         <ScoreBadge score={coin.score.total} size="lg" />
       </header>
 
-      <Card className="grid grid-cols-2 gap-4 sm:grid-cols-5">
-        <Stat label="Price" value={coin.priceSol ? `${formatPrice(coin.priceSol)} SOL` : "—"} />
-        <Stat label="Market cap" value={coin.marketCapSol ? `${formatSolDecimal(coin.marketCapSol)} SOL` : "—"} />
-        <Stat label="Volume 24h" value={coin.volume24hSol ? `${formatSolDecimal(coin.volume24hSol)} SOL` : "—"} />
-        <Stat label="Holders" value={coin.holders ?? "—"} />
-        <div className="col-span-2 sm:col-span-1"><CurveProgress coin={coin} /></div>
+      <Card quiet className={`grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-[1.4fr_1fr_1fr_0.7fr_1fr] ${superposing ? "qb-shimmer" : ""}`}>
+        <Numeral label="Price" value={coin.priceSol ? formatPrice(coin.priceSol) : "—"} unit={coin.priceSol ? "SOL" : undefined} size="lg" />
+        <Numeral label="Market cap" value={coin.marketCapSol ? formatSolDecimal(coin.marketCapSol) : "—"} unit={coin.marketCapSol ? "SOL" : undefined} />
+        <Numeral label="Volume 24h" value={coin.volume24hSol ? formatSolDecimal(coin.volume24hSol) : "—"} unit={coin.volume24hSol ? "SOL" : undefined} />
+        <Numeral label="Holders" value={coin.holders ?? "—"} />
+        <div className="col-span-2 self-end sm:col-span-1"><CurveProgress coin={coin} /></div>
       </Card>
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
-        <div className="min-w-0 space-y-4">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="min-w-0 space-y-6">
           {coin.launchType === "superposition" && <SuperpositionPanel coin={coin} config={config} onCollapsed={reload} />}
           {!superposing && <ChartCard coin={coin} />}
           {!superposing && <TradesFeed coin={coin} />}
           <EntangledCard coin={coin} partner={partner.data} />
         </div>
-        <div className="space-y-4">
+        <div className="space-y-6">
           <TradePanel coin={coin} config={config} onTraded={reload} />
           <Card>
-            <SectionTitle right={<span className="font-mono text-sm">{coin.score.total}/100</span>}>Quantum score</SectionTitle>
+            <SectionTitle right={<span className="font-mono text-xs text-ash"><span className="qb-numeral font-display text-2xl text-fg">{coin.score.total}</span>/100</span>}>Quantum score</SectionTitle>
             <ScoreBreakdown score={coin.score} />
           </Card>
           <VaultPanel coinId={coin.id} simulated={simulated} />

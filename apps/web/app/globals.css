@@ -2,24 +2,81 @@
 @tailwind components;
 @tailwind utilities;
 
-:root { color-scheme: dark; }
-html, body { background: #0A0A0A; color: #EDEDED; }
-body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
-::selection { background: #EDEDED; color: #0A0A0A; }
+/* AGORAND — BLACK + ASH ONLY: #0A0A0A #111111 #1C1C1C #8A8A8A #BDBDBD #EDEDED (alpha variants of these only). */
 
-/* subtle grain overlay */
+@layer base {
+  :root {
+    color-scheme: dark;
+    --hairline: rgba(237, 237, 237, 0.07);
+    --hairline-strong: rgba(237, 237, 237, 0.14);
+  }
+  /* html carries the void; body stays transparent so the fixed QuantumBackdrop (-z-10) shows through everywhere. */
+  html { background: #0a0a0a; color: #ededed; }
+  body {
+    background: transparent;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection { background: rgba(237, 237, 237, 0.88); color: #0a0a0a; }
+
+  /* Refined, consistent keyboard focus (pointer clicks never show it). */
+  :focus:not(:focus-visible) { outline: none; }
+  :focus-visible { outline: 1.5px solid rgba(237, 237, 237, 0.7); outline-offset: 3px; }
+
+  hr { border-color: var(--hairline); }
+
+  /* Michroma ships one weight: never fake-bold or fake-italic it. */
+  .font-display { font-synthesis: none; letter-spacing: -0.02em; }
+  /* Martian Mono is a variable-width face: narrow it so numbers/addresses sit tight in UI. */
+  .font-mono, code, kbd, samp, pre { font-stretch: 87.5%; font-variant-numeric: tabular-nums; }
+
+  /* quiet scrollbars */
+  * { scrollbar-width: thin; scrollbar-color: #1c1c1c transparent; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: #1c1c1c; border-radius: 999px; border: 3px solid transparent; background-clip: padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background-color: #8a8a8a; }
+  ::-webkit-scrollbar-track { background: transparent; }
+}
+
+/* subtle grain overlay (kept) */
 .grain::before {
-  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 60; opacity: .05;
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 60; opacity: .045;
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
 }
 
 @layer components {
-  .glass { @apply rounded-2xl border border-fg/[0.08] bg-ink/70 backdrop-blur-xl; }
-  .btn { @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full px-5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ash-light disabled:opacity-40 disabled:cursor-not-allowed; }
-  .btn-primary { @apply btn bg-fg text-black hover:bg-ash-light; }
-  .btn-ghost { @apply btn border border-fg/15 text-fg hover:bg-graphite; }
-  .input { @apply min-h-[44px] w-full rounded-xl border border-fg/10 bg-black px-4 text-fg placeholder:text-ash focus:border-ash-light focus:outline-none; }
-  .label { @apply mb-1.5 block text-xs uppercase tracking-[0.14em] text-ash; }
+  /* AGORAND surfaces: content floats over the live quantum backdrop (components/quantum/QuantumBackdrop).
+     Prefer .surface over boxed cards: translucent, hairline ring, no heavy chrome. */
+  .surface {
+    @apply rounded-3xl bg-black/40 backdrop-blur-md ring-1 ring-inset ring-fg/[0.07];
+    box-shadow: inset 0 1px 0 0 rgba(237, 237, 237, 0.04), 0 30px 80px -40px rgba(10, 10, 10, 0.9);
+  }
+  .surface-quiet { @apply rounded-3xl bg-transparent ring-1 ring-inset ring-fg/[0.045]; }
+  /* legacy alias: .glass now renders as a .surface (slightly tighter radius for existing layouts) */
+  .glass {
+    @apply rounded-2xl bg-black/40 backdrop-blur-md ring-1 ring-inset ring-fg/[0.07];
+    box-shadow: inset 0 1px 0 0 rgba(237, 237, 237, 0.04), 0 30px 80px -40px rgba(10, 10, 10, 0.9);
+  }
+
+  .btn {
+    @apply relative inline-flex min-h-[44px] select-none items-center justify-center gap-2 whitespace-nowrap rounded-full px-5 text-sm font-medium tracking-[0.01em]
+      transition-[background-color,color,box-shadow,transform] duration-200 ease-out active:scale-[0.985]
+      disabled:pointer-events-none disabled:opacity-40;
+  }
+  .btn-primary {
+    @apply btn bg-fg text-black hover:bg-ash-light;
+    box-shadow: 0 0 0 1px rgba(237, 237, 237, 0.2), 0 10px 40px -12px rgba(237, 237, 237, 0.28);
+  }
+  .btn-ghost { @apply btn bg-black/20 text-fg ring-1 ring-inset ring-fg/[0.14] backdrop-blur-sm hover:bg-fg/[0.06] hover:ring-fg/25; }
+
+  .input {
+    @apply min-h-[44px] w-full rounded-xl bg-black/50 px-4 text-fg ring-1 ring-inset ring-fg/10 backdrop-blur-sm
+      transition-[box-shadow,background-color] duration-200 placeholder:text-ash hover:ring-fg/[0.16]
+      focus:bg-black/70 focus:outline-none focus:ring-ash-light/60;
+  }
+  .input:focus-visible { outline: none; }
+  .label { @apply mb-1.5 block font-mono text-[11px] uppercase tracking-[0.16em] text-ash; }
 }
 
 @media (prefers-reduced-motion: reduce) {

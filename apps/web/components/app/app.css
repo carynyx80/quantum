@@ -1,24 +1,88 @@
-/* In-app styles (black + ash only). */
+/* AGORAND in-app styles (black + ash only).
+   The app is a set of instruments floating in the live quantum field (global backdrop in the root layout):
+   translucent .surface / .surface-quiet panels, few borders, luminance-only motion. */
 
 /* Entry: content condenses from a single point (continuity with the cinematic collapse). */
 @keyframes qb-enter {
-  0% { opacity: 0; transform: scale(0.92); filter: blur(10px); clip-path: circle(0% at 50% 40%); }
-  60% { opacity: 1; filter: blur(0); }
-  100% { opacity: 1; transform: scale(1); filter: blur(0); clip-path: circle(150% at 50% 40%); }
+  0% { opacity: 0; transform: scale(0.97); filter: blur(8px); }
+  100% { opacity: 1; transform: scale(1); filter: blur(0); }
 }
-.qb-enter { animation: qb-enter 700ms cubic-bezier(0.2, 0.8, 0.2, 1) both; transform-origin: 50% 40%; }
+.qb-enter { animation: qb-enter 600ms cubic-bezier(0.2, 0.8, 0.2, 1) both; transform-origin: 50% 30%; }
 
-/* Superposition: soft breathing ring (no color — luminance only). */
-@keyframes qb-superpose {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(237, 237, 237, 0.0); border-color: rgba(237, 237, 237, 0.25); }
-  50% { box-shadow: 0 0 0 4px rgba(237, 237, 237, 0.08); border-color: rgba(237, 237, 237, 0.7); }
+/* ---------- Rail (sidebar) ---------- */
+.qb-rail {
+  background: linear-gradient(180deg, rgba(10, 10, 10, 0.55), rgba(10, 10, 10, 0.25));
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  box-shadow: inset -1px 0 0 rgba(237, 237, 237, 0.05);
 }
-.qb-superpose { animation: qb-superpose 2.4s ease-in-out infinite; }
+.qb-rail-link { position: relative; }
+.qb-rail-link[aria-current="page"]::before {
+  content: ""; position: absolute; left: -0.75rem; top: 50%; height: 1.25rem; width: 2px; transform: translateY(-50%);
+  border-radius: 999px; background: #EDEDED; box-shadow: 0 0 12px rgba(237, 237, 237, 0.6);
+}
+.qb-topbar {
+  background: linear-gradient(180deg, rgba(10, 10, 10, 0.6), rgba(10, 10, 10, 0));
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+/* Sheets: dialogs + menus need legibility over the moving field (denser than .surface). */
+:where(.qb-sheet) { border-radius: 1.5rem; }
+.qb-sheet {
+  background: rgba(10, 10, 10, 0.86);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  box-shadow: inset 0 0 0 1px rgba(237, 237, 237, 0.08), 0 30px 80px -30px rgba(0, 0, 0, 0.9);
+}
+
+/* Inputs inside the app float too (scoped so the shared .input elsewhere is untouched). */
+.qb-app .input { background-color: rgba(10, 10, 10, 0.45); border-color: rgba(237, 237, 237, 0.07); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.qb-app .input:focus { border-color: #BDBDBD; }
+.qb-app .btn-ghost { border-color: rgba(237, 237, 237, 0.12); background-color: rgba(10, 10, 10, 0.25); }
+.qb-app .btn-ghost:hover:not(:disabled) { background-color: rgba(237, 237, 237, 0.06); }
+.qb-app select.input option { background: #111111; color: #EDEDED; }
+
+/* ---------- Typography helpers ---------- */
+.qb-eyebrow { font-size: 10px; text-transform: uppercase; letter-spacing: 0.18em; color: #8A8A8A; }
+.qb-numeral { font-variant-numeric: tabular-nums; letter-spacing: -0.03em; line-height: 1; }
+.qb-hair { height: 1px; background: linear-gradient(90deg, rgba(237, 237, 237, 0), rgba(237, 237, 237, 0.12), rgba(237, 237, 237, 0)); }
+
+/* ---------- Floating tiles (coin cards) ---------- */
+.qb-tile { transition: transform 300ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 300ms, box-shadow 300ms; }
+.qb-tile:hover, .qb-tile:focus-visible {
+  transform: translateY(-3px);
+  background-color: rgba(17, 17, 17, 0.55);
+  box-shadow: 0 18px 40px -24px rgba(237, 237, 237, 0.25), inset 0 0 0 1px rgba(237, 237, 237, 0.12);
+}
+.qb-tile:focus-visible { outline: none; }
+
+/* ---------- Superposition: visible shimmer (luminance only) ---------- */
+@keyframes qb-superpose {
+  0%, 100% { box-shadow: inset 0 0 0 1px rgba(237, 237, 237, 0.14), 0 0 0 0 rgba(237, 237, 237, 0); }
+  50% { box-shadow: inset 0 0 0 1px rgba(237, 237, 237, 0.5), 0 0 28px -6px rgba(237, 237, 237, 0.22); }
+}
+.qb-superpose { animation: qb-superpose 2.6s ease-in-out infinite; }
+
+@keyframes qb-shimmer-sweep { 0% { transform: translateX(-120%); } 100% { transform: translateX(220%); } }
+.qb-shimmer { position: relative; overflow: hidden; isolation: isolate; }
+.qb-shimmer::after {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; width: 45%;
+  background: linear-gradient(100deg, rgba(237, 237, 237, 0) 0%, rgba(237, 237, 237, 0.09) 50%, rgba(237, 237, 237, 0) 100%);
+  animation: qb-shimmer-sweep 3.2s ease-in-out infinite;
+}
+/* text that flickers between two states */
+@keyframes qb-flicker { 0%, 100% { opacity: 1; } 45% { opacity: 0.55; } 50% { opacity: 0.9; } 55% { opacity: 0.6; } }
+.qb-flicker { animation: qb-flicker 2.8s ease-in-out infinite; }
+
+/* ---------- Score ring ---------- */
+.qb-ring-arc { transition: stroke-dashoffset 900ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 
 @keyframes qb-orbit { to { transform: rotate(360deg); } }
 .qb-orbit { animation: qb-orbit 6s linear infinite; }
 
-.qb-scroll-y { overscroll-behavior: contain; }
+.qb-scroll-y { overscroll-behavior: contain; scrollbar-width: none; }
+.qb-scroll-y::-webkit-scrollbar { display: none; }
 
 /* react-easy-crop overrides (keep it monochrome) */
 .reactEasyCrop_Container { background: #0A0A0A !important; }
@@ -26,5 +90,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .qb-enter { animation: none; }
-  .qb-superpose, .qb-orbit { animation: none; }
+  .qb-superpose, .qb-orbit, .qb-flicker { animation: none; }
+  .qb-superpose { box-shadow: inset 0 0 0 1px rgba(237, 237, 237, 0.4); }
+  .qb-shimmer::after { animation: none; transform: none; width: 100%; background: linear-gradient(100deg, rgba(237, 237, 237, 0.03), rgba(237, 237, 237, 0.07), rgba(237, 237, 237, 0.03)); }
+  .qb-tile, .qb-tile:hover { transition: none; transform: none; }
+  .qb-ring-arc { transition: none; }
 }

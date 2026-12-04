@@ -14,7 +14,7 @@ const config: Config = {
       fg: "#EDEDED",
     },
     extend: {
-      fontFamily: { sans: ["var(--font-sans)", "system-ui", "sans-serif"], mono: ["var(--font-mono)", "ui-monospace", "monospace"] },
+      fontFamily: { display: ["var(--font-display)", "var(--font-sans)", "sans-serif"], sans: ["var(--font-sans)", "system-ui", "sans-serif"], mono: ["var(--font-mono)", "ui-monospace", "monospace"] },
       borderColor: { DEFAULT: "rgba(237,237,237,0.08)" },
       letterSpacing: { tightest: "-0.05em" },
     },

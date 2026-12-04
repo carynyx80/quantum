@@ -14,7 +14,7 @@ import { usePrivateWallet } from "../privacy/PrivateWalletProvider";
 import { useSession } from "../SessionProvider";
 import { useToast } from "../Toast";
 import { useWalletModal } from "../WalletProviders";
-import { Card, ErrorState, SectionTitle, Skeleton, Stat, TxLink } from "../ui";
+import { Card, ErrorState, Numeral, SectionTitle, Skeleton, Stat, TxLink } from "../ui";
 
 const mins = (ms: number) => {
   const m = ms / 60_000;
@@ -112,7 +112,7 @@ export function SuperpositionPanel({ coin, config, onCollapsed }: { coin: Coin; 
   };
 
   return (
-    <Card className="qb-superpose border" data-testid="superposition-panel">
+    <Card className={collapsed ? "" : "qb-superpose qb-shimmer"} data-testid="superposition-panel">
       <SectionTitle right={<span className="font-mono text-[11px] text-ash">{batch.commitCount} commits</span>}>
         <span className="flex items-center gap-2">
           <IconSuperposition className={`h-4 w-4 ${collapsed ? "" : "qb-orbit"}`} />
@@ -122,7 +122,7 @@ export function SuperpositionPanel({ coin, config, onCollapsed }: { coin: Coin; 
 
       {!collapsed ? (
         <>
-          <p className="text-lg font-semibold" data-testid="collapse-window">{windowLabel(coin, batch.windowStart, batch.windowEnd)}</p>
+          <p className="font-display text-2xl font-semibold tracking-tight" data-testid="collapse-window">{windowLabel(coin, batch.windowStart, batch.windowEnd)}</p>
           <p className="mt-1 text-sm text-ash" data-testid="window-state">
             {now === 0
               ? " "
@@ -132,12 +132,12 @@ export function SuperpositionPanel({ coin, config, onCollapsed }: { coin: Coin; 
                   ? `Window open — collapse can happen any moment in the next ${formatDuration(we - now)}.`
                   : "Window closed — collapsing…"}
           </p>
-          <div className="mt-4 grid grid-cols-2 gap-3">
-            <Stat label="Total committed" value={`${lamportsToSol(batch.totalCommittedLamports)} SOL`} testId="commit-total" />
+          <div className="mt-6 grid grid-cols-2 gap-4">
+            <Numeral label="Total committed" value={lamportsToSol(batch.totalCommittedLamports)} unit="SOL" testId="commit-total" />
             <Stat label="Per-wallet cap" value={cap > 0n ? `${lamportsToSol(cap)} SOL` : "—"} />
           </div>
           {earlyUntil && now > 0 && now < earlyUntil && (
-            <p className="mt-3 rounded-lg border border-fg/15 p-2 text-xs text-ash">$QUBIT holder early access active for {formatDuration(earlyUntil - now)}.</p>
+            <p className="mt-3 rounded-xl bg-fg/[0.03] p-2 text-xs text-ash">$AGORAND holder early access active for {formatDuration(earlyUntil - now)}.</p>
           )}
           {session ? (
             <form onSubmit={submit} className="mt-4 space-y-2" data-testid="commit-form">
@@ -160,9 +160,11 @@ export function SuperpositionPanel({ coin, config, onCollapsed }: { coin: Coin; 
         </>
       ) : (
         <div data-testid="collapse-result">
-          <p className="text-[10px] uppercase tracking-[0.14em] text-ash">Clearing price — everyone paid the same</p>
-          <p className="mt-1 font-mono text-2xl font-semibold" data-testid="clearing-price">{formatPrice(batch.clearingPriceSol)} SOL</p>
-          <div className="mt-4 grid grid-cols-2 gap-3">
+          <p className="qb-eyebrow">Clearing price — everyone paid the same</p>
+          <p className="qb-numeral mt-2 font-display text-4xl font-medium sm:text-5xl" data-testid="clearing-price">
+            {formatPrice(batch.clearingPriceSol)} <span className="font-mono text-xs font-normal tracking-normal text-ash">SOL</span>
+          </p>
+          <div className="mt-6 grid grid-cols-2 gap-4">
             <Stat label="Total committed" value={`${lamportsToSol(batch.totalCommittedLamports)} SOL`} />
             <Stat label="Commits" value={batch.commitCount} />
             <Stat label="Your commit" value={`${lamportsToSol(myLamports)} SOL`} />
@@ -182,7 +184,7 @@ export function SuperpositionPanel({ coin, config, onCollapsed }: { coin: Coin; 
 function MyCommits({ commits, simulated }: { commits: Commit[]; simulated: boolean }) {
   if (!commits.length) return null;
   return (
-    <ul className="mt-4 space-y-1 border-t border-fg/[0.06] pt-3 text-xs">
+    <ul className="mt-5 space-y-1.5 pt-1 text-xs">
       {commits.map((c) => (
         <li key={c.id} className="flex justify-between gap-2 font-mono">
           <span>{lamportsToSol(c.lamports)} SOL</span>

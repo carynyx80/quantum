@@ -127,8 +127,8 @@ export function CloneVisual() {
   return (
     <div className="grid h-full grid-cols-2 gap-4 p-6">
       {[
-        { t: "$QBIT", tag: "ORIGINAL", note: "First mint · verified", strong: true },
-        { t: "$QBIT", tag: "COPY", note: "Same ticker · 3h later", strong: false },
+        { t: "$NOVA", tag: "ORIGINAL", note: "First mint · verified", strong: true },
+        { t: "$NOVA", tag: "COPY", note: "Same ticker · 3h later", strong: false },
       ].map((c, i) => (
         <motion.div
           key={c.tag}
@@ -194,7 +194,7 @@ export function ScoreVisual() {
   );
 }
 
-/* ---------------- Normal launchpad vs QUBIT ---------------- */
+/* ---------------- Normal launchpad vs AGORAND ---------------- */
 function Lane({ blocked }: { blocked: boolean }) {
   const ref = useRef<SVGSVGElement>(null);
   const inView = useInView(ref);
@@ -225,8 +225,8 @@ function Lane({ blocked }: { blocked: boolean }) {
 export function VersusVisual() {
   return (
     <div className="grid gap-4 md:grid-cols-2">
-      {[{ t: "Normal launchpad", s: "Bots land in slot 0. You buy their exit.", b: false }, { t: "QUBIT", s: "Sniper buys hit the seal. Humans clear together.", b: true }].map((l) => (
-        <div key={l.t} className={`glass p-5 ${l.b ? "border-fg/20" : ""}`}>
+      {[{ t: "Normal launchpad", s: "Bots land in slot 0. You buy their exit.", b: false }, { t: "AGORAND", s: "Sniper buys hit the seal. Humans clear together.", b: true }].map((l) => (
+        <div key={l.t} className={`${l.b ? "surface" : "surface-quiet"} p-5`}>
           <div className="flex items-baseline justify-between">
             <h3 className="text-lg font-semibold tracking-tight">{l.t}</h3>
             <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-ash">{l.b ? "blocked" : "sniped"}</span>

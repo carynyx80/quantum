@@ -67,7 +67,7 @@ export async function signAndSend(b64: string, wallet: WalletContextState, conne
 
 /**
  * Best-effort client-side wait for `confirmed` via HTTP polling (no RPC websocket). Throws only if the tx
- * landed with an error. Resolves false on timeout: the QUBIT service still verifies at `finalized`.
+ * landed with an error. Resolves false on timeout: the AGORAND service still verifies at `finalized`.
  */
 export async function waitForConfirmation(connection: Connection, signature: string, timeoutMs = 60_000): Promise<boolean> {
   const until = Date.now() + timeoutMs;

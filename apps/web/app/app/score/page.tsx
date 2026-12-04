@@ -19,18 +19,18 @@ export default function ScorePage() {
   const { data, error, loading, reload } = useAsync((s) => api.coins({ tab: "score" }, s), "score-leaderboard");
   return (
     <div>
-      <PageHeader title="Quantum Score" subtitle="A 0–100 safety score computed from on-chain facts. Six factors, no opinions." />
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-        <Card>
+      <PageHeader eyebrow="Six factors · on-chain" title="Quantum Score" subtitle="A 0–100 safety score computed from on-chain facts. Six factors, no opinions." />
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+        <Card quiet>
           <SectionTitle>The six factors</SectionTitle>
-          <ul className="space-y-4">
+          <ul className="space-y-6">
             {SCORE_FACTORS.map((f) => (
-              <li key={f.key}>
-                <div className="flex items-baseline justify-between gap-2">
+              <li key={f.key} className="flex gap-4">
+                <span className="qb-numeral w-10 shrink-0 font-display text-2xl font-medium text-ash-light">{f.max}</span>
+                <div className="min-w-0">
                   <p className="font-medium">{f.label}</p>
-                  <span className="font-mono text-xs text-ash">0–{f.max}</span>
+                  <p className="mt-1 text-sm leading-relaxed text-ash">{EXPLAIN[f.key]}</p>
                 </div>
-                <p className="mt-0.5 text-sm text-ash">{EXPLAIN[f.key]}</p>
               </li>
             ))}
           </ul>
@@ -40,15 +40,15 @@ export default function ScorePage() {
           {error ? (
             <ErrorState error={error} onRetry={reload} compact />
           ) : loading && !data ? (
-            <div className="space-y-2">{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-12 w-full" />)}</div>
+            <div className="space-y-2">{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-[52px] w-full rounded-2xl" />)}</div>
           ) : !data?.items.length ? (
             <Empty title="No scored coins yet" />
           ) : (
-            <ol className="divide-y divide-fg/[0.06]" data-testid="leaderboard">
+            <ol className="space-y-1" data-testid="leaderboard">
               {data.items.map((c, i) => (
                 <li key={c.id}>
-                  <Link href={`/app/coin/${c.id}`} className="flex min-h-[52px] items-center gap-3 py-2 hover:bg-graphite/40">
-                    <span className="w-6 text-right font-mono text-xs text-ash">{i + 1}</span>
+                  <Link href={`/app/coin/${c.id}`} className="-mx-2 flex min-h-[52px] items-center gap-3 rounded-2xl px-2 py-2 transition-colors hover:bg-fg/[0.04]">
+                    <span className={`qb-numeral w-7 text-right font-display ${i < 3 ? "text-xl text-fg" : "text-base text-ash"}`}>{i + 1}</span>
                     <CoinImage coin={c} size={32} />
                     <span className="min-w-0 flex-1 truncate text-sm">{c.name} <span className="font-mono text-xs text-ash">${c.ticker}</span></span>
                     <CloneBadge status={c.cloneStatus} />

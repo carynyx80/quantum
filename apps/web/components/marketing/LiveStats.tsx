@@ -2,6 +2,7 @@
 
 import { API, type PlatformStats } from "@qubit/shared";
 import { useEffect, useState } from "react";
+import { SimField } from "./SimField";
 
 type State =
   | { kind: "loading" }
@@ -55,21 +56,22 @@ export function LiveStats() {
     : { text: "Live", dot: "bg-fg animate-pulse" };
 
   return (
-    <section id="stats" aria-labelledby="stats-title" className="scroll-mt-24 border-t border-fg/[0.06] px-5 py-24 sm:px-8 md:py-32">
+    <section id="stats" aria-labelledby="stats-title" className="relative isolate scroll-mt-20 overflow-hidden px-5 py-28 sm:px-8 md:py-40">
+      <SimField variant="foam" className="-z-10" />
       <div className="mx-auto max-w-6xl">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="label">Live stats</p>
-            <h2 id="stats-title" className="mt-3 text-4xl font-semibold tracking-tightest sm:text-5xl">Measured, not marketed.</h2>
+            <p className="label font-mono">Live stats</p>
+            <h2 id="stats-title" className="mt-3 font-display text-4xl font-semibold tracking-tightest sm:text-5xl">Measured, not marketed.</h2>
           </div>
-          <p className="inline-flex min-h-[32px] items-center gap-2 rounded-full border border-fg/10 px-3 font-mono text-xs text-ash-light" role="status" aria-live="polite">
+          <p className="inline-flex min-h-[32px] items-center gap-2 rounded-full bg-black/40 px-3 font-mono ring-1 ring-inset ring-fg/10 backdrop-blur-sm text-xs text-ash-light" role="status" aria-live="polite">
             <span aria-hidden className={`h-2 w-2 rounded-full ${status.dot}`} />
             {status.text}
           </p>
         </div>
         <dl className="mt-12 grid gap-4 sm:grid-cols-3">
           {items.map((it) => (
-            <div key={it.label} className="glass p-6">
+            <div key={it.label} className="surface-quiet p-6">
               <dt className="label">{it.label}</dt>
               <dd className="mt-3 flex h-14 items-baseline gap-2 text-5xl font-semibold tabular-nums tracking-tight">
                 {it.value ?? <span className="text-ash" aria-label="unavailable">—</span>}

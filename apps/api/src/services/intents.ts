@@ -111,7 +111,7 @@ export async function assertLiveIntake(ctx: Ctx, wallet: string): Promise<void> 
   if (!st.ok) throw new HttpError(503, "live_refused", `live mode refused: ${st.reason}`);
   let key: string | null;
   try { key = await backend.registeredViewingKey(wallet); } catch { throw new HttpError(503, "privacy_unavailable", "privacy registry lookup failed; retry"); }
-  if (!key) throw new HttpError(409, "privacy_not_registered", "register your private wallet before paying (all QUBIT payments are private)");
+  if (!key) throw new HttpError(409, "privacy_not_registered", "register your private wallet before paying (all Agorand payments are private)");
 }
 
 // ---------------- verification ----------------

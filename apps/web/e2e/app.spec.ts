@@ -58,12 +58,12 @@ test.describe("marketing entry", () => {
   test("homepage shows the headline", async ({ page, api }) => {
     void api;
     await page.goto("/");
-    await expect(page.getByText("THE FIRST QUANTUM LAUNCHPAD.").first()).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "THE FIRST PRIVACY QUANTUM LAUNCHPAD." })).toBeVisible();
   });
 
   test("/enter with the cinematic flag lands on /app", async ({ page, api }) => {
     void api;
-    await page.addInitScript(() => window.sessionStorage.setItem("qubit:cinematic", "1"));
+    await page.addInitScript(() => window.sessionStorage.setItem("agorand:cinematic", "1"));
     await page.goto("/enter");
     await page.waitForURL(/\/app$/);
     await expect(page.getByRole("heading", { name: "Discover" })).toBeVisible();
@@ -129,6 +129,14 @@ test.describe("shell", () => {
     await expect(drawer).toBeHidden();
     await expect(page.getByRole("heading", { name: "Docs", level: 1 })).toBeVisible();
   });
+
+  test("$AGORAND token page; legacy /app/qubit redirects", async ({ page, api }) => {
+    void api;
+    await page.goto("/app/qubit");
+    await page.waitForURL(/\/app\/agorand$/);
+    await expect(page.getByRole("heading", { name: "$AGORAND", level: 1 })).toBeVisible();
+    await expect(page.getByTestId("agorand-mint")).toBeVisible();
+  });
 });
 
 test.describe("discover", () => {
@@ -171,7 +179,7 @@ test.describe("launch", () => {
     await page.getByTestId("launch-submit").click();
     await expect(page.getByTestId("launch-error")).toContainText("keyfile");
     const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("download-keyfile").click()]);
-    expect(download.suggestedFilename()).toMatch(/^qubit-vault-qcat-key0\.json$/);
+    expect(download.suggestedFilename()).toMatch(/^agorand-vault-qcat-key0\.json$/);
     const keyfile = JSON.parse(await (await import("node:fs/promises")).readFile((await download.path())!, "utf8")) as { seedHex: string; keyIndex: number };
     expect(keyfile.seedHex).toMatch(/^[0-9a-f]{64}$/);
     expect(keyfile.keyIndex).toBe(0);
@@ -247,7 +255,7 @@ test.describe("live intents (private)", () => {
     await page.goto("/app/coin/live1");
     await expect(page.getByTestId("mode-pill")).toHaveText(/Live/i);
     const notice = page.getByTestId("trade-panel").getByTestId("custodial-notice");
-    await expect(notice).toContainText("QUBIT runs off-chain");
+    await expect(notice).toContainText("AGORAND runs off-chain");
     await connectAndSignIn(page);
     await enablePrivateWallet(page);
     await page.getByTestId("trade-amount").fill("0.1");
@@ -266,7 +274,7 @@ test.describe("live intents (private)", () => {
     expect(confirm[0]!.body).toEqual({ signature: FAKE_SEND_SIG });
     expect(api.requests.filter((r) => r.method === "GET" && r.path === `/v1/intents/${intentId}`).length).toBeGreaterThanOrEqual(1);
 
-    // exactly one confidential transfer of payAmount to QUBIT's shielded address; no public deposit needed
+    // exactly one confidential transfer of payAmount to AGORAND's shielded address; no public deposit needed
     const calls = await privacyDoubleCalls(page);
     expect(calls).toEqual([{ op: "transfer", mint: null, amount: "100000000", recipient: COMPANY_WALLET }]);
     await expect(page.getByTestId("deposit-consent")).toHaveCount(0);

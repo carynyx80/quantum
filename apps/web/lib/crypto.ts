@@ -47,7 +47,7 @@ export function readFileText(file: File): Promise<string> {
 // ---------- QUANTUM VAULT keyfile ----------
 export interface VaultKeyfile {
   version: 1;
-  kind: "qubit-vault-key";
+  kind: "agorand-vault-key";
   /** 32-byte WOTS seed, hex. NEVER sent to the server. */
   seedHex: string;
   keyIndex: number;
@@ -74,7 +74,7 @@ export function parseKeyfile(text: string): VaultKeyfile {
   const coin = (typeof o.coin === "object" && o.coin !== null ? o.coin : {}) as Record<string, unknown>;
   return {
     version: 1,
-    kind: "qubit-vault-key",
+    kind: "agorand-vault-key",
     seedHex: o.seedHex.toLowerCase(),
     keyIndex: o.keyIndex,
     coin: {
@@ -88,4 +88,4 @@ export function parseKeyfile(text: string): VaultKeyfile {
 }
 
 export const keyfileName = (k: VaultKeyfile) =>
-  `qubit-vault-${(k.coin.ticker || "coin").toLowerCase().replace(/[^a-z0-9]/g, "")}-key${k.keyIndex}.json`;
+  `agorand-vault-${(k.coin.ticker || "coin").toLowerCase().replace(/[^a-z0-9]/g, "")}-key${k.keyIndex}.json`;

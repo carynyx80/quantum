@@ -11,7 +11,8 @@ import { IconChevron, IconMenu, IconX, NAV_ICONS } from "./Icons";
 import { useSession } from "./SessionProvider";
 import { WalletButton } from "./WalletButton";
 
-const COLLAPSE_KEY = "qubit.sidebar.collapsed";
+const COLLAPSE_KEY = "agorand:sidebar.collapsed";
+const LEGACY_COLLAPSE_KEY = "qubit.sidebar.collapsed";
 
 function isActive(pathname: string, href: string) {
   if (href === "/app") return pathname === "/app" || pathname.startsWith("/app/coin");
@@ -20,10 +21,10 @@ function isActive(pathname: string, href: string) {
 
 function ModePill() {
   const { config, error, loading } = useConfig();
-  if (loading) return <span className="h-7 w-[124px] animate-pulse rounded-full bg-graphite" aria-hidden />;
+  if (loading) return <span className="h-7 w-[124px] animate-pulse rounded-full bg-fg/[0.05]" aria-hidden />;
   if (error || !config)
     return (
-      <span className="inline-flex h-7 items-center rounded-full border-2 border-fg/60 px-3 text-[10px] font-bold uppercase tracking-[0.14em]" data-testid="mode-pill-offline">
+      <span className="inline-flex h-7 items-center rounded-full px-3 text-[10px] font-bold uppercase tracking-[0.14em] ring-2 ring-inset ring-fg/60" data-testid="mode-pill-offline">
         API offline
       </span>
     );
@@ -31,8 +32,8 @@ function ModePill() {
   return (
     <span
       data-testid="mode-pill"
-      className={`inline-flex h-7 items-center gap-2 rounded-full px-3 text-[10px] font-semibold uppercase tracking-[0.14em] ${live ? "bg-fg text-black" : "border border-dashed border-fg/40 text-fg"}`}
-      title={live ? "Live: real payments to the QUBIT company wallet (custodial, off-chain)" : "Paper mode: transactions are simulated"}
+      className={`inline-flex h-7 items-center gap-2 rounded-full px-3 text-[10px] font-semibold uppercase tracking-[0.14em] ${live ? "bg-fg text-black" : "bg-black/30 text-fg ring-1 ring-inset ring-fg/25 backdrop-blur-md [background-image:repeating-linear-gradient(135deg,rgba(237,237,237,0.05)_0_4px,transparent_4px_8px)]"}`}
+      title={live ? "Live: real payments to the AGORAND company wallet (custodial, off-chain)" : "Paper mode: transactions are simulated"}
     >
       {live ? "Live" : "Paper"}
       <span className={live ? "text-black/60" : "text-ash"}>·</span>
@@ -45,7 +46,7 @@ function BetaBadge() {
   const { config } = useConfig();
   if (AUDITED || config?.audited) return null;
   return (
-    <span className="inline-flex h-7 items-center rounded-full border border-fg/20 px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-ash-light" data-testid="beta-badge">
+    <span className="inline-flex h-7 items-center rounded-full px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-ash-light ring-1 ring-inset ring-fg/15" data-testid="beta-badge">
       Beta, unaudited
     </span>
   );
@@ -56,7 +57,7 @@ function Nav({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () =>
   const { session } = useSession();
   const items = SIDEBAR_ITEMS.filter((i) => !("adminOnly" in i && i.adminOnly) || session?.isAdmin);
   return (
-    <nav aria-label="App" className="flex flex-col gap-0.5">
+    <nav aria-label="App" className="flex flex-col gap-1">
       {items.map((item) => {
         const Icon = NAV_ICONS[item.href];
         const active = isActive(pathname, item.href);
@@ -67,11 +68,11 @@ function Nav({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () =>
             onClick={onNavigate}
             aria-current={active ? "page" : undefined}
             title={collapsed ? item.label : undefined}
-            className={`group flex min-h-[44px] items-center gap-3 rounded-xl px-3 text-sm transition-colors ${
-              active ? "bg-fg text-black" : "text-ash-light hover:bg-graphite hover:text-fg"
+            className={`qb-rail-link group flex min-h-[44px] items-center gap-3 rounded-2xl px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ash-light ${
+              active ? "bg-fg/[0.08] text-fg" : "text-ash hover:bg-fg/[0.04] hover:text-fg"
             } ${collapsed ? "justify-center px-0" : ""}`}
           >
-            {Icon && <Icon className="h-5 w-5 shrink-0" />}
+            {Icon && <Icon className={`h-5 w-5 shrink-0 transition-opacity ${active ? "opacity-100" : "opacity-70 group-hover:opacity-100"}`} />}
             <span className={collapsed ? "sr-only" : "truncate"}>{item.label}</span>
           </Link>
         );
@@ -82,9 +83,9 @@ function Nav({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () =>
 
 function Logo({ collapsed }: { collapsed: boolean }) {
   return (
-    <Link href="/app" className="flex h-11 items-center gap-2.5 px-1" aria-label="QUBIT home">
+    <Link href="/app" className="flex h-11 items-center gap-2.5 px-1" aria-label="AGORAND home">
       <Image src="/logo.png" alt="" width={32} height={32} className="h-8 w-8 rounded-md" priority />
-      {!collapsed && <span className="text-sm font-semibold tracking-[0.3em]">QUBIT</span>}
+      {!collapsed && <span className="font-display text-sm font-semibold tracking-[0.32em]">AGORAND</span>}
     </Link>
   );
 }
@@ -97,7 +98,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
 
   useEffect(() => {
-    setCollapsed(storage.get(COLLAPSE_KEY) === "1");
+    setCollapsed(storage.getMigrated(COLLAPSE_KEY, LEGACY_COLLAPSE_KEY) === "1");
   }, []);
   const toggleCollapsed = () =>
     setCollapsed((c) => {
@@ -139,13 +140,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [drawer]);
 
   return (
-    <div className="flex min-h-dvh">
+    <div className="qb-app relative z-[1] flex min-h-dvh">
       {/* Desktop sidebar */}
       <aside
         data-testid="sidebar"
-        className={`sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-fg/[0.08] bg-black/80 p-3 transition-[width] duration-200 lg:flex ${collapsed ? "w-[76px]" : "w-[240px]"}`}
+        className={`qb-rail sticky top-0 z-30 hidden h-dvh shrink-0 flex-col px-3 py-4 transition-[width] duration-200 lg:flex ${collapsed ? "w-[76px]" : "w-[232px]"}`}
       >
-        <div className={`mb-4 flex items-center ${collapsed ? "justify-center" : "justify-between"}`}>
+        <div className={`mb-8 flex items-center ${collapsed ? "justify-center" : "justify-between"}`}>
           <Logo collapsed={collapsed} />
         </div>
         <div className="qb-scroll-y -mx-1 flex-1 overflow-y-auto px-1">
@@ -156,7 +157,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           aria-expanded={!collapsed}
           data-testid="sidebar-collapse"
-          className="mt-3 flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-fg/10 text-xs text-ash hover:text-fg"
+          className="mt-3 flex min-h-[44px] items-center justify-center gap-2 rounded-2xl text-xs text-ash transition-colors hover:bg-fg/[0.04] hover:text-fg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ash-light"
         >
           <IconChevron className={`h-4 w-4 transition-transform ${collapsed ? "rotate-180" : ""}`} />
           {!collapsed && "Collapse"}
@@ -166,11 +167,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Mobile drawer */}
       {drawer && (
         <div className="fixed inset-0 z-[65] lg:hidden" data-testid="mobile-drawer">
-          <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={() => setDrawer(false)} aria-hidden />
-          <div ref={drawerRef} role="dialog" aria-modal="true" aria-label="Menu" className="absolute inset-y-0 left-0 flex w-[min(84vw,300px)] flex-col border-r border-fg/10 bg-black p-3">
-            <div className="mb-4 flex items-center justify-between">
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setDrawer(false)} aria-hidden />
+          <div ref={drawerRef} role="dialog" aria-modal="true" aria-label="Menu" className="qb-rail absolute inset-y-0 left-0 flex w-[min(84vw,300px)] flex-col !bg-black/80 px-3 py-4">
+            <div className="mb-6 flex items-center justify-between">
               <Logo collapsed={false} />
-              <button aria-label="Close menu" onClick={() => setDrawer(false)} className="grid h-11 w-11 place-items-center rounded-xl text-ash hover:text-fg" data-testid="drawer-close">
+              <button aria-label="Close menu" onClick={() => setDrawer(false)} className="grid h-11 w-11 place-items-center rounded-2xl text-ash hover:bg-fg/[0.04] hover:text-fg" data-testid="drawer-close">
                 <IconX className="h-5 w-5" />
               </button>
             </div>
@@ -182,13 +183,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-40 flex h-16 items-center gap-2 border-b border-fg/[0.08] bg-black/80 px-3 backdrop-blur-xl sm:px-5">
+        <header className="qb-topbar sticky top-0 z-40 flex h-16 items-center gap-2 px-3 sm:px-6 lg:px-10">
           <button
             ref={burgerRef}
             aria-label="Open menu"
             aria-expanded={drawer}
             onClick={() => setDrawer(true)}
-            className="grid h-11 w-11 place-items-center rounded-xl text-fg lg:hidden"
+            className="grid h-11 w-11 place-items-center rounded-2xl text-fg hover:bg-fg/[0.05] lg:hidden"
             data-testid="hamburger"
           >
             <IconMenu className="h-5 w-5" />
@@ -201,10 +202,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
           <WalletButton />
         </header>
-        <div className="border-b border-fg/[0.08] px-3 py-1.5 sm:hidden">
+        <div className="px-3 pb-1 sm:hidden">
           <BetaBadge />
         </div>
-        <main className="qb-enter mx-auto w-full max-w-[1280px] flex-1 px-3 py-6 sm:px-6 lg:py-8">{children}</main>
+        <main className="qb-enter mx-auto w-full max-w-[1240px] flex-1 px-4 pb-16 pt-6 sm:px-6 lg:px-10 lg:pt-10">{children}</main>
       </div>
     </div>
   );

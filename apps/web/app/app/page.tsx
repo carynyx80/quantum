@@ -90,17 +90,17 @@ export default function DiscoverPage() {
 
   return (
     <div>
-      <PageHeader title="Discover" subtitle="Coins that can't be sniped, can't be cloned, and can't be rugged fast.">
+      <PageHeader eyebrow="Quantum field · live" title="Discover" subtitle="Coins that can't be sniped, can't be cloned, and can't be rugged fast.">
         <span className="inline-flex items-center gap-2 text-[11px] uppercase tracking-widest text-ash" data-testid="ws-status">
           <span className={`h-1.5 w-1.5 rounded-full ${wsStatus === "open" ? "bg-fg" : "border border-ash"}`} />
           {wsStatus === "open" ? "Live updates" : wsStatus === "connecting" ? "Connecting…" : "Updates paused"}
         </span>
       </PageHeader>
 
-      <div className="mb-4">
+      <div className="mb-5">
         <Tabs label="Coin lists" value={tab} onChange={setTab} items={TABS} />
       </div>
-      <div className="mb-6 flex flex-col gap-2 sm:flex-row">
+      <div className="mb-10 flex flex-col gap-2 sm:flex-row">
         <label className="relative flex-1">
           <span className="sr-only">Search coins</span>
           <IconSearch className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ash" />
@@ -128,7 +128,7 @@ export default function DiscoverPage() {
       {error ? (
         <ErrorState error={error} onRetry={reload} />
       ) : loading && !data ? (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
           {Array.from({ length: 6 }, (_, i) => <CoinCardSkeleton key={i} />)}
         </div>
       ) : items.length === 0 ? (
@@ -138,11 +138,11 @@ export default function DiscoverPage() {
         />
       ) : (
         <>
-          <div className={`grid gap-3 sm:grid-cols-2 xl:grid-cols-3 ${loading ? "opacity-60" : ""}`} data-testid="coin-grid">
+          <div className={`grid gap-5 sm:grid-cols-2 xl:grid-cols-3 ${loading ? "opacity-60" : ""}`} data-testid="coin-grid">
             {items.map((c) => <CoinCard key={c.id} coin={c} batch={batches[c.id]} />)}
           </div>
           {data?.nextCursor && (
-            <div className="mt-6 flex flex-col items-center gap-2">
+            <div className="mt-10 flex flex-col items-center gap-2">
               <button className="btn-ghost" onClick={loadMore} disabled={more.loading}>{more.loading ? "Loading…" : "Load more"}</button>
               {more.error && <p className="text-sm text-ash">{more.error}</p>}
             </div>

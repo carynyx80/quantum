@@ -30,8 +30,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           <div
             key={t.id}
             data-testid={`toast-${t.kind}`}
-            className={`pointer-events-auto flex items-start gap-3 rounded-xl bg-ink/95 p-3 text-sm shadow-2xl backdrop-blur ${
-              t.kind === "error" ? "border-2 border-fg" : "border border-fg/15"
+            className={`pointer-events-auto flex items-start gap-3 qb-sheet !rounded-2xl p-3.5 text-sm ${
+              t.kind === "error" ? "ring-2 ring-inset ring-fg" : ""
             }`}
           >
             <span className="mt-0.5 shrink-0">

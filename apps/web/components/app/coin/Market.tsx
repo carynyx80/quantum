@@ -10,7 +10,7 @@ import { useWsEvents } from "@/lib/ws";
 import { IconAlert } from "../Icons";
 import { Badge, Card, CloneBadge, ErrorState, SectionTitle, Skeleton, Stat } from "../ui";
 
-const CandleChart = dynamic(() => import("../CandleChart"), { ssr: false, loading: () => <Skeleton className="h-[320px] w-full" /> });
+const CandleChart = dynamic(() => import("../CandleChart"), { ssr: false, loading: () => <Skeleton className="h-[320px] w-full rounded-2xl" /> });
 const DualLineChart = dynamic(() => import("../CandleChart").then((m) => m.DualLineChart), { ssr: false, loading: () => <Skeleton className="h-[300px] w-full" /> });
 
 type Res = "1m" | "5m" | "1h";
@@ -38,7 +38,7 @@ export function ChartCard({ coin }: { coin: Coin }) {
       ) : loading && !data ? (
         <Skeleton className="h-[320px] w-full" />
       ) : !data || data.length === 0 ? (
-        <div className="grid h-[320px] place-items-center rounded-xl border border-dashed border-fg/10 text-sm text-ash" data-testid="chart-empty">
+        <div className="grid h-[320px] place-items-center surface-quiet !rounded-2xl text-sm text-ash" data-testid="chart-empty">
           No trades indexed yet
         </div>
       ) : (
@@ -56,7 +56,7 @@ export function EntangledChart({ a, b }: { a: { id: string; label: string }; b: 
   if (ca.error || cb.error) return <ErrorState error={ca.error ?? cb.error} onRetry={() => { ca.reload(); cb.reload(); }} compact />;
   if (ca.loading || cb.loading) return <Skeleton className="h-[300px] w-full" />;
   if (!sa.candles.length && !sb.candles.length)
-    return <div className="grid h-[300px] place-items-center rounded-xl border border-dashed border-fg/10 text-sm text-ash">No trades indexed yet</div>;
+    return <div className="grid h-[300px] place-items-center surface-quiet !rounded-2xl text-sm text-ash">No trades indexed yet</div>;
   return (
     <div>
       <div className="mb-2 flex gap-4 text-xs text-ash">
@@ -89,7 +89,7 @@ export function TradesFeed({ coin }: { coin: Coin }) {
       ) : !data?.length ? (
         <p className="py-6 text-center text-sm text-ash">No trades yet.</p>
       ) : (
-        <ul className="qb-scroll-y max-h-[360px] divide-y divide-fg/[0.06] overflow-y-auto text-xs" data-testid="trades-feed">
+        <ul className="qb-scroll-y max-h-[360px] divide-y divide-fg/[0.04] overflow-y-auto text-xs" data-testid="trades-feed">
           {data.map((t: PublicTrade) => (
             <li key={t.id} className="grid grid-cols-[52px_1fr_1fr_auto] items-center gap-2 py-2 font-mono" data-testid="trade-row">
               <span className={t.side === "buy" ? "font-bold" : "text-ash"}>{t.side === "buy" ? "BUY" : "SELL"}</span>
@@ -142,7 +142,7 @@ export { FACTORS as SCORE_FACTORS };
 
 export function ScoreBreakdown({ score }: { score: QuantumScoreBreakdown }) {
   return (
-    <ul className="space-y-2.5" data-testid="score-breakdown">
+    <ul className="space-y-3.5" data-testid="score-breakdown">
       {FACTORS.map((f) => {
         const v = score[f.key];
         return (
@@ -151,8 +151,8 @@ export function ScoreBreakdown({ score }: { score: QuantumScoreBreakdown }) {
               <span className="text-ash-light">{f.label}</span>
               <span className="font-mono">{v}/{f.max}</span>
             </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-graphite">
-              <div className="h-full bg-fg" style={{ width: `${(v / f.max) * 100}%` }} />
+            <div className="h-[3px] overflow-hidden rounded-full bg-fg/[0.07]">
+              <div className="qb-ring-arc h-full rounded-full bg-fg shadow-[0_0_8px_rgba(237,237,237,0.5)]" style={{ width: `${(v / f.max) * 100}%` }} />
             </div>
           </li>
         );
@@ -167,7 +167,7 @@ export function CloneRank({ coin }: { coin: Coin }) {
     <Card>
       <SectionTitle right={<CloneBadge status={coin.cloneStatus} />}>Clone shield · ${coin.ticker}</SectionTitle>
       {coin.cloneStatus === "copy" && (
-        <p className="mb-3 flex items-start gap-2 rounded-xl border-2 border-fg p-3 text-sm font-semibold">
+        <p className="mb-3 flex items-start gap-2 rounded-2xl ring-2 ring-inset ring-fg/70 p-3 text-sm font-semibold">
           <IconAlert className="mt-0.5 h-4 w-4 shrink-0" /> This ticker existed before this coin. It is marked COPY.
         </p>
       )}
@@ -199,12 +199,12 @@ export function CurveProgress({ coin }: { coin: Coin }) {
     coin.status === "migrated" ? "Migrated to DEX pool" : coin.status === "migrating" ? "Migration in progress…" : pct !== null && pct >= 100 ? "Curve complete — migration pending" : "Migrates when the curve completes";
   return (
     <div>
-      <div className="mb-1 flex justify-between text-xs">
-        <span className="text-ash">Bonding curve</span>
-        <span className="font-mono">{pct === null ? "—" : `${pct.toFixed(1)}%`}</span>
+      <div className="mb-2 flex items-baseline justify-between">
+        <span className="qb-eyebrow">Bonding curve</span>
+        <span className="font-mono text-xs">{pct === null ? "—" : `${pct.toFixed(1)}%`}</span>
       </div>
-      <div className="h-2 overflow-hidden rounded-full bg-graphite" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined}>
-        <div className="h-full bg-fg transition-[width]" style={{ width: `${pct ?? 0}%` }} />
+      <div className="h-[3px] overflow-hidden rounded-full bg-fg/[0.07]" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined}>
+        <div className="h-full rounded-full bg-fg shadow-[0_0_8px_rgba(237,237,237,0.6)] transition-[width]" style={{ width: `${pct ?? 0}%` }} />
       </div>
       <p className="mt-1 text-[11px] text-ash">{migration}</p>
     </div>

@@ -4,31 +4,37 @@ import { BetaBadge } from "./BetaBadge";
 
 export function Hero() {
   return (
-    <section aria-labelledby="hero-title" className="relative isolate overflow-hidden">
+    <section aria-labelledby="hero-title" className="relative isolate flex min-h-[100svh] cursor-crosshair items-center overflow-hidden">
       <div className="absolute inset-0 -z-10">
         <HeroFieldLazy />
-        <div aria-hidden className="pointer-events-none absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-black" />
+        {/* keeps the headline legible over the brightest particles; no layout impact */}
+        <div aria-hidden className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/70 via-black/20 to-transparent" />
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-gradient-to-b from-transparent to-black/80" />
       </div>
-      <div className="mx-auto flex min-h-[calc(100svh-4rem)] max-w-6xl flex-col justify-center px-5 py-24 sm:px-8">
-        <BetaBadge className="mb-8 self-start sm:hidden" />
-        <p className="label">The first quantum launchpad on Solana</p>
+      <div className="mx-auto w-full max-w-6xl px-5 pb-20 pt-28 sm:px-8">
+        <BetaBadge className="mb-8 sm:hidden" />
+        <p className="label font-mono">Privacy · Quantum · Solana</p>
         <h1
           id="hero-title"
-          className="mt-4 max-w-4xl text-[clamp(3rem,10vw,8.5rem)] font-semibold leading-[0.92] tracking-tightest text-fg"
+          className="mt-4 text-balance break-words font-display text-[clamp(1.75rem,9vw,7.5rem)] font-semibold leading-[0.9] tracking-tightest text-fg"
         >
-          THE FIRST QUANTUM LAUNCHPAD.
+          THE FIRST PRIVACY QUANTUM LAUNCHPAD.
         </h1>
-        <p className="mt-8 max-w-xl text-lg leading-relaxed text-ash-light sm:text-xl">
-          Coins that can&apos;t be sniped, can&apos;t be cloned, and can&apos;t be rugged fast. On Solana.
+        <p className="mt-8 max-w-xl text-lg leading-relaxed text-ash-light sm:text-2xl">
+          Powered by Helius Privacy Rings. On Solana.
         </p>
         <div className="mt-10 flex flex-wrap items-center gap-3">
-          <Link href="/enter" className="btn-primary min-h-[56px] px-9 text-base">
+          <Link href="/enter" className="btn-primary min-h-[60px] cursor-pointer px-10 text-lg">
             Enter App
           </Link>
-          <a href="#superposition" className="btn-ghost min-h-[56px] px-7 text-base">
+          <a href="#privacy" className="btn-ghost min-h-[60px] cursor-pointer bg-black/30 px-7 text-base backdrop-blur-sm">
             How it works
           </a>
         </div>
+        <p aria-hidden className="mt-10 font-mono text-[11px] uppercase tracking-[0.18em] text-ash">
+          <span className="hidden md:inline">Move to observe · Click to collapse</span>
+          <span className="md:hidden">Touch to observe · Tap to collapse</span>
+        </p>
       </div>
     </section>
   );

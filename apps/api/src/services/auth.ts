@@ -20,7 +20,7 @@ export function siwsMessage(domain: string, wallet: string, nonce: string, issue
     `${domain} wants you to sign in with your Solana account:`,
     wallet,
     "",
-    "Sign in to QUBIT. This request will not trigger a blockchain transaction or cost any fees.",
+    "Sign in to Agorand. This request will not trigger a blockchain transaction or cost any fees.",
     "",
     `URI: ${domain}`,
     "Version: 1",

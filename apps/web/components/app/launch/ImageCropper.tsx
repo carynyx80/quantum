@@ -54,7 +54,7 @@ export function ImageCropper({ src, onCancel, onDone }: { src: string; onCancel:
 
   return (
     <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/90 p-4" role="dialog" aria-modal="true" aria-label="Crop image">
-      <div className="glass w-full max-w-md p-4">
+      <div className="qb-sheet w-full max-w-md p-5">
         <p className="mb-3 text-sm font-semibold uppercase tracking-[0.14em]">Square crop</p>
         <div className="relative h-[320px] w-full overflow-hidden rounded-xl">
           <Cropper image={src} crop={crop} zoom={zoom} aspect={1} onCropChange={setCrop} onZoomChange={setZoom} onCropComplete={onComplete} showGrid={false} />

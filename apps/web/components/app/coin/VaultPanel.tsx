@@ -13,7 +13,7 @@ export function WithdrawalRow({ w, now, actions, simulated }: { w: VaultWithdraw
   const left = exec - now;
   const open = w.status === "pending" || w.status === "executable";
   return (
-    <li className="flex flex-col gap-2 rounded-xl border border-fg/10 p-3 sm:flex-row sm:items-center" data-testid="withdrawal-row">
+    <li className="flex flex-col gap-2 rounded-2xl bg-fg/[0.03] p-3 sm:flex-row sm:items-center" data-testid="withdrawal-row">
       <div className="min-w-0 flex-1">
         <p className="font-mono text-sm">
           {w.asset === "sol" ? `${lamportsToSol(w.amount)} SOL` : `${formatTokens(w.amount)} tokens`}
@@ -79,7 +79,7 @@ export function VaultPanel({ coinId, simulated }: { coinId: string; simulated: b
         <>
           <VaultSummary vault={data} />
           <p className="mt-4 text-xs text-ash">
-            Holders see this sell {formatMinutes(data.timelockSeconds)} early. Every dev withdrawal is announced here and the QUBIT service only executes it after the timelock.
+            Holders see this sell {formatMinutes(data.timelockSeconds)} early. Every dev withdrawal is announced here and the AGORAND service only executes it after the timelock.
             Unlike other payments, pending vault withdrawals are deliberately public with amounts (anti-rug): holders must be able to see a dev sell coming.
           </p>
           {data.pendingWithdrawals.length === 0 ? (

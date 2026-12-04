@@ -95,7 +95,7 @@ export function TradePanel({ coin, config, onTraded }: { coin: Coin; config: Pla
   return (
     <Card data-testid="trade-panel">
       <SectionTitle right={config && <span className="text-[10px] uppercase tracking-widest text-ash">{config.mode === "paper" ? "Paper" : "Live"}</span>}>Trade</SectionTitle>
-      <div role="tablist" aria-label="Side" className="mb-4 grid grid-cols-2 gap-1 rounded-full border border-fg/10 p-1">
+      <div role="tablist" aria-label="Side" className="mb-5 grid grid-cols-2 gap-1 rounded-full bg-black/30 p-1 ring-1 ring-inset ring-fg/[0.06]">
         {(["buy", "sell"] as const).map((s) => (
           <button
             key={s}
@@ -105,14 +105,14 @@ export function TradePanel({ coin, config, onTraded }: { coin: Coin; config: Pla
               setSide(s);
               setAmount("");
             }}
-            className={`min-h-[40px] rounded-full text-sm font-medium capitalize ${side === s ? (s === "buy" ? "bg-fg text-black" : "border-2 border-fg") : "text-ash"}`}
+            className={`min-h-[40px] rounded-full text-sm font-medium capitalize ${side === s ? (s === "buy" ? "bg-fg text-black" : "ring-2 ring-inset ring-fg") : "text-ash hover:text-fg"}`}
           >
             {s}
           </button>
         ))}
       </div>
       {!tradable ? (
-        <p className="rounded-xl border border-dashed border-fg/15 p-4 text-sm text-ash" data-testid="trade-closed">
+        <p className="surface-quiet !rounded-2xl p-4 text-sm text-ash" data-testid="trade-closed">
           {coin.status === "superposition" || coin.status === "collapsing"
             ? "Trading opens after the superposition collapses. Commit above to get the shared clearing price."
             : coin.status === "migrated" || coin.status === "migrating"
@@ -129,13 +129,13 @@ export function TradePanel({ coin, config, onTraded }: { coin: Coin; config: Pla
             <span className="label">Max slippage</span>
             <div className="flex flex-wrap gap-1">
               {SLIPPAGES.map((b) => (
-                <button type="button" key={b} onClick={() => { setSlippageBps(b); setCustom(""); }} className={`min-h-[40px] rounded-full px-3 text-xs ${slippageBps === b && !custom ? "bg-fg text-black" : "border border-fg/15 text-ash"}`}>
+                <button type="button" key={b} onClick={() => { setSlippageBps(b); setCustom(""); }} className={`min-h-[40px] rounded-full px-3 text-xs ${slippageBps === b && !custom ? "bg-fg text-black" : "bg-fg/[0.04] text-ash hover:text-fg"}`}>
                   {bpsToPct(b)}
                 </button>
               ))}
               <input
                 aria-label="Custom slippage percent"
-                className="min-h-[40px] w-24 rounded-full border border-fg/15 bg-black px-3 text-xs text-fg placeholder:text-ash focus:border-ash-light focus:outline-none"
+                className="min-h-[40px] w-24 rounded-full border border-fg/10 bg-black/40 px-3 text-xs text-fg placeholder:text-ash focus:border-ash-light focus:outline-none"
                 placeholder="Custom %"
                 inputMode="decimal"
                 value={custom}
@@ -148,7 +148,7 @@ export function TradePanel({ coin, config, onTraded }: { coin: Coin; config: Pla
             </div>
           </div>
 
-          <div className={`rounded-xl p-3 text-sm ${highImpact ? "border-2 border-fg" : "border border-fg/10"}`} data-testid="quote">
+          <div className={`rounded-2xl p-4 text-sm ${highImpact ? "bg-fg/[0.04] ring-2 ring-inset ring-fg" : "bg-fg/[0.03]"}`} data-testid="quote">
             {quoting && !quote ? (
               <p className="text-ash">Quoting…</p>
             ) : quoteErr ? (

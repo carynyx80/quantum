@@ -16,7 +16,7 @@ import { usePrivateWallet } from "./PrivateWalletProvider";
 
 export interface AssetOption { mint: string | null; label: string }
 
-/** Portfolio: client-decrypted private balances, deposit / withdraw, payouts QUBIT is holding until you register. */
+/** Portfolio: client-decrypted private balances, deposit / withdraw, payouts AGORAND is holding until you register. */
 export function PrivateWalletCard({ assets }: { assets: AssetOption[] }) {
   const pw = usePrivateWallet();
   const { session } = useSession();
@@ -65,7 +65,7 @@ export function PrivateWalletCard({ assets }: { assets: AssetOption[] }) {
       {!pw.ready ? (
         <div className="space-y-3 text-sm">
           <p className="text-ash">
-            Every QUBIT payment and payout is private: amounts and balances are encrypted on-chain and only your browser can decrypt them. Your keys are derived from one wallet
+            Every AGORAND payment and payout is private: amounts and balances are encrypted on-chain and only your browser can decrypt them. Your keys are derived from one wallet
             signature and kept in memory only — never stored or sent anywhere.
           </p>
           {pw.unavailableReason ? (
@@ -102,8 +102,8 @@ export function PrivateWalletCard({ assets }: { assets: AssetOption[] }) {
             </div>
           )}
 
-          <form onSubmit={submit} className="space-y-2 border-t border-fg/[0.06] pt-4" data-testid="private-transfer-form">
-            <div role="tablist" aria-label="Private wallet action" className="grid grid-cols-2 gap-1 rounded-full border border-fg/10 p-1">
+          <form onSubmit={submit} className="space-y-2 pt-2" data-testid="private-transfer-form">
+            <div role="tablist" aria-label="Private wallet action" className="grid grid-cols-2 gap-1 rounded-full bg-black/30 p-1 ring-1 ring-inset ring-fg/[0.06]">
               {(["deposit", "withdraw"] as const).map((o) => (
                 <button type="button" key={o} role="tab" aria-selected={op === o} onClick={() => setOp(o)} className={`min-h-[36px] rounded-full text-xs font-medium ${op === o ? "bg-fg text-black" : "text-ash"}`}>
                   {o === "deposit" ? "Deposit" : "Withdraw to public wallet"}
@@ -127,8 +127,8 @@ export function PrivateWalletCard({ assets }: { assets: AssetOption[] }) {
         </div>
       )}
       {pending > 0 && (
-        <p className="mt-4 rounded-xl border border-fg/15 p-3 text-xs" data-testid="pending-payouts">
-          {pending} payout{pending === 1 ? "" : "s"} waiting for your private wallet. {status.data?.registered ? "They'll arrive privately shortly." : "Enable your private wallet to receive them — QUBIT only pays registered private wallets."}
+        <p className="mt-4 rounded-2xl bg-fg/[0.03] p-3 text-xs" data-testid="pending-payouts">
+          {pending} payout{pending === 1 ? "" : "s"} waiting for your private wallet. {status.data?.registered ? "They'll arrive privately shortly." : "Enable your private wallet to receive them — AGORAND only pays registered private wallets."}
         </p>
       )}
       {status.error ? <p className="mt-2 text-xs text-ash">{errorMessage(status.error)}</p> : null}

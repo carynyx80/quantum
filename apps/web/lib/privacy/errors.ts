@@ -9,7 +9,7 @@ const FRIENDLY: Record<string, string> = {
   KEYPAIR_INVALID_DERIVATION_SEED: "Your wallet's signature couldn't derive a private key. Your wallet must sign the exact Solana off-chain message.",
   CLIENT_TIMEOUT: "The privacy service timed out. Try again.",
   CLIENT_INVALID_CONFIG: "Privacy client misconfigured (check the API proxy URL; it must be https in production).",
-  CLIENT_REQUEST: "Couldn't reach the privacy service through QUBIT. Make sure you're signed in, then try again.",
+  CLIENT_REQUEST: "Couldn't reach the privacy service through AGORAND. Make sure you're signed in, then try again.",
   CLIENT_INVALID_RPC_RESPONSE: "The privacy service returned an unexpected response. Try again shortly.",
   WALLET_UNRESOLVED_ASSET: "Your private balance holds an asset we couldn't identify yet. Try refreshing.",
 };

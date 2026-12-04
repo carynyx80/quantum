@@ -34,7 +34,7 @@ export function WalletButton() {
   }, [menu]);
 
   // Fixed-size placeholder until mounted -> no hydration mismatch / layout shift.
-  if (!mounted) return <div className={`${SIZE} rounded-full border border-fg/10 bg-ink`} aria-hidden data-testid="wallet-placeholder" />;
+  if (!mounted) return <div className={`${SIZE} rounded-full border border-fg/10 bg-fg/[0.04]`} aria-hidden data-testid="wallet-placeholder" />;
 
   if (!connected || !publicKey) {
     return (
@@ -70,18 +70,18 @@ export function WalletButton() {
         />
       </button>
       {menu && (
-        <div role="menu" className="glass absolute right-0 top-[calc(100%+6px)] z-50 w-56 p-1.5 text-sm">
+        <div role="menu" className="qb-sheet absolute right-0 top-[calc(100%+6px)] z-50 w-56 p-1.5 text-sm">
           <p className="px-3 py-2 text-[11px] uppercase tracking-widest text-ash">
             {authed ? "Signed in" : status === "signing" ? "Waiting for signature…" : "Not signed in"}
           </p>
           {!authed && (
-            <button role="menuitem" className="flex min-h-[44px] w-full items-center rounded-lg px-3 hover:bg-graphite" disabled={status === "signing"} onClick={() => { setMenu(false); void signIn(); }}>
+            <button role="menuitem" className="flex min-h-[44px] w-full items-center rounded-lg px-3 hover:bg-fg/[0.05]" disabled={status === "signing"} onClick={() => { setMenu(false); void signIn(); }}>
               Sign in with Solana
             </button>
           )}
           <button
             role="menuitem"
-            className="flex min-h-[44px] w-full items-center rounded-lg px-3 hover:bg-graphite"
+            className="flex min-h-[44px] w-full items-center rounded-lg px-3 hover:bg-fg/[0.05]"
             onClick={() => {
               navigator.clipboard?.writeText(addr).then(
                 () => toast({ kind: "success", title: "Address copied" }),
@@ -92,10 +92,10 @@ export function WalletButton() {
           >
             Copy address
           </button>
-          <button role="menuitem" className="flex min-h-[44px] w-full items-center rounded-lg px-3 hover:bg-graphite" onClick={() => { setMenu(false); setOpen(true); }}>
+          <button role="menuitem" className="flex min-h-[44px] w-full items-center rounded-lg px-3 hover:bg-fg/[0.05]" onClick={() => { setMenu(false); setOpen(true); }}>
             Change wallet
           </button>
-          <button role="menuitem" data-testid="disconnect" className="flex min-h-[44px] w-full items-center rounded-lg px-3 hover:bg-graphite" onClick={() => { setMenu(false); void signOut(); }}>
+          <button role="menuitem" data-testid="disconnect" className="flex min-h-[44px] w-full items-center rounded-lg px-3 hover:bg-fg/[0.05]" onClick={() => { setMenu(false); void signOut(); }}>
             Disconnect
           </button>
         </div>

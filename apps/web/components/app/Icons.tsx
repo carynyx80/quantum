@@ -45,6 +45,7 @@ export const NAV_ICONS: Record<string, (p: P) => React.JSX.Element> = {
   "/app/vaults": IconVault,
   "/app/score": IconScore,
   "/app/rewards": IconRewards,
+  "/app/agorand": IconToken,
   "/app/qubit": IconToken,
   "/app/docs": IconDocs,
   "/app/admin": IconAdmin,

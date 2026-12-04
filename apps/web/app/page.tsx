@@ -16,6 +16,7 @@ import { Token } from "@/components/marketing/Token";
 import { Faq } from "@/components/marketing/Faq";
 import { Privacy } from "@/components/marketing/Privacy";
 import { Footer } from "@/components/marketing/Footer";
+import { SimField } from "@/components/marketing/SimField";
 
 export default function HomePage() {
   return (
@@ -27,8 +28,11 @@ export default function HomePage() {
       <main id="main">
         <Hero />
         <MotionRoot>
+          <Privacy />
+
           <Section
             id="superposition"
+            sim="superpose"
             eyebrow="01 · Superposition Launch"
             title="Every buy exists at once. Then it collapses."
             body={
@@ -43,6 +47,7 @@ export default function HomePage() {
 
           <Section
             id="vaults"
+            sim="seal"
             reverse
             eyebrow="02 · Quantum-Sealed Vaults"
             title="Dev funds behind a seal and a clock."
@@ -58,6 +63,7 @@ export default function HomePage() {
 
           <Section
             id="entangled"
+            sim="entangle"
             eyebrow="03 · Entangled Pairs"
             title="Two coins. One fate."
             body={<p>Entangle two coins for a set period. A small share of every buy on one automatically buys the other, so momentum in one is felt by both.</p>}
@@ -67,16 +73,18 @@ export default function HomePage() {
 
           <Section
             id="clone-shield"
+            sim="lattice"
             reverse
             eyebrow="04 · Clone Shield"
             title="Originals get the badge. Copies get the label."
-            body={<p>Same ticker, same name, different mint? QUBIT checks every launch against existing coins and marks the first as ORIGINAL and the rest as COPY.</p>}
+            body={<p>Same ticker, same name, different mint? AGORAND checks every launch against existing coins and marks the first as ORIGINAL and the rest as COPY.</p>}
           >
             <Stage label="Original versus copy badges"><CloneVisual /></Stage>
           </Section>
 
           <Section
             id="score"
+            sim="field"
             eyebrow="05 · Quantum Score"
             title="One number for how safe a coin is."
             body={<p>A 0–100 score computed from on-chain facts: sealed dev funds, locked liquidity, revoked authorities, clone status, holder concentration and sniper share.</p>}
@@ -84,14 +92,13 @@ export default function HomePage() {
             <Stage label="Quantum score gauge"><ScoreVisual /></Stage>
           </Section>
 
-          <Privacy />
-
-          <section id="versus" aria-labelledby="versus-title" className="scroll-mt-24 border-t border-fg/[0.06] px-5 py-24 sm:px-8 md:py-32">
+          <section id="versus" aria-labelledby="versus-title" className="relative isolate scroll-mt-20 overflow-hidden px-5 py-28 sm:px-8 md:py-40">
+            <SimField variant="interference" className="-z-10" />
             <div className="mx-auto max-w-6xl">
               <Reveal>
-                <p className="label">06 · The difference</p>
-                <h2 id="versus-title" className="mt-3 max-w-3xl text-4xl font-semibold leading-[1.02] tracking-tightest sm:text-5xl md:text-6xl">
-                  Normal launchpad vs QUBIT.
+                <p className="label font-mono">06 · The difference</p>
+                <h2 id="versus-title" className="mt-3 max-w-3xl font-display text-4xl font-semibold leading-[1.02] tracking-tightest sm:text-5xl md:text-6xl">
+                  Normal launchpad vs AGORAND.
                 </h2>
               </Reveal>
               <Reveal delay={0.1} className="mt-12"><VersusVisual /></Reveal>
@@ -102,10 +109,11 @@ export default function HomePage() {
           <Token />
           <Faq />
 
-          <section aria-labelledby="cta-title" className="border-t border-fg/[0.06] px-5 py-24 text-center sm:px-8 md:py-32">
+          <section aria-labelledby="cta-title" className="relative isolate overflow-hidden px-5 py-32 text-center sm:px-8 md:py-48">
+            <SimField variant="superpose" className="-z-10" />
             <Reveal>
-              <h2 id="cta-title" className="mx-auto max-w-4xl text-5xl font-semibold leading-[0.95] tracking-tightest sm:text-7xl">Collapse into QUBIT.</h2>
-              <Link href="/enter" className="btn-primary mt-10 min-h-[56px] px-10 text-base">Enter App</Link>
+              <h2 id="cta-title" className="mx-auto max-w-4xl font-display text-5xl font-semibold leading-[0.95] tracking-tightest sm:text-7xl">Collapse into AGORAND.</h2>
+              <Link href="/enter" className="btn-primary mt-10 min-h-[60px] px-10 text-lg">Enter App</Link>
             </Reveal>
           </section>
         </MotionRoot>

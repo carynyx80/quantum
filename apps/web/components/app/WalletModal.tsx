@@ -66,7 +66,7 @@ export function WalletModal({ open, onClose }: { open: boolean; onClose: () => v
         role="dialog"
         aria-modal="true"
         aria-label="Connect a wallet"
-        className="glass w-full max-w-sm rounded-b-none p-5 sm:rounded-2xl"
+        className="qb-sheet w-full max-w-sm rounded-b-none p-6 sm:rounded-3xl"
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between">
@@ -86,7 +86,7 @@ export function WalletModal({ open, onClose }: { open: boolean; onClose: () => v
                       select(w.adapter.name);
                       onClose();
                     }}
-                    className="flex min-h-[48px] w-full items-center gap-3 rounded-xl border border-fg/10 bg-black px-3 text-left text-sm hover:border-ash-light"
+                    className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl bg-fg/[0.04] px-3 text-left text-sm transition-colors hover:bg-fg/[0.08]"
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element -- wallet icons are data URIs */}
                     <img src={w.adapter.icon} alt="" width={24} height={24} className="h-6 w-6 rounded grayscale" />
@@ -98,7 +98,7 @@ export function WalletModal({ open, onClose }: { open: boolean; onClose: () => v
                     href={w.adapter.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="flex min-h-[48px] w-full items-center gap-3 rounded-xl border border-dashed border-fg/10 px-3 text-sm text-ash hover:text-fg"
+                    className="flex min-h-[48px] w-full items-center gap-3 surface-quiet !rounded-2xl px-3 text-sm text-ash hover:text-fg"
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element -- wallet icons are data URIs */}
                     <img src={w.adapter.icon} alt="" width={24} height={24} className="h-6 w-6 rounded opacity-60 grayscale" />
@@ -111,8 +111,9 @@ export function WalletModal({ open, onClose }: { open: boolean; onClose: () => v
           })}
         </ul>
         {mobile && !anyInstalled && here.url && (
-          <div className="mt-4 border-t border-fg/10 pt-4">
-            <p className="mb-2 text-xs text-ash">No wallet detected in this browser. Open QUBIT inside your wallet app:</p>
+          <div className="mt-5 pt-1">
+            <div className="qb-hair mb-4" />
+            <p className="mb-2 text-xs text-ash">No wallet detected in this browser. Open AGORAND inside your wallet app:</p>
             <div className="grid grid-cols-2 gap-2">
               <a className="btn-ghost" href={phantomBrowseLink(here.url, here.origin)}>Open in Phantom</a>
               <a className="btn-ghost" href={solflareBrowseLink(here.url, here.origin)}>Open in Solflare</a>

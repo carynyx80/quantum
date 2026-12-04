@@ -32,7 +32,9 @@ import { AccountLink, Badge, Card, CloneBadge, ErrorState, ScoreBadge, SectionTi
 import { ImageCropper } from "./ImageCropper";
 import { LIVE_STEP_LABEL, LIVE_STEP_ORDER, LaunchStepper, STEP_ORDER } from "./LaunchStepper";
 
-const DRAFT_KEY = "qubit.launch.draft.v1";
+const DRAFT_KEY = "agorand:launch.draft.v1";
+/** Pre-rename key: read once so an in-flight launch keeps its idempotency key / paySig (never pay twice). */
+const LEGACY_DRAFT_KEY = "qubit.launch.draft.v1";
 /** Custodial live mode: the user makes exactly one PRIVATE payment; mint/metadata/rent are paid by the company wallet. */
 const CHAIN_TX_COUNT = 1;
 /** Mainnet safety buffer on top of launch fee + dev buy (network + priority fees, headroom). */
@@ -42,7 +44,7 @@ const COIN_SETUP_TIMEOUT_MS = 5 * 60_000;
 interface Draft { idempotencyKey: string; wotsSeedHex: string; spSeedHex: string; /** live: payment already sent for this launch (never pay twice) */ paySig?: string }
 
 function loadDraft(): Draft {
-  const raw = storage.get(DRAFT_KEY, true);
+  const raw = storage.getMigrated(DRAFT_KEY, LEGACY_DRAFT_KEY, true);
   if (raw) {
     try {
       const d = JSON.parse(raw) as Partial<Draft>;
@@ -249,7 +251,7 @@ export function LaunchForm() {
       draft
         ? {
             version: 1,
-            kind: "qubit-vault-key",
+            kind: "agorand-vault-key",
             seedHex: draft.wotsSeedHex,
             keyIndex: 0,
             coin: { id: coinId, name: name.trim(), ticker },
@@ -339,7 +341,7 @@ export function LaunchForm() {
           mergeSteps(resp.steps.filter((s) => s.id !== "upload"));
         }
       } else {
-        // live (custodial): one PRIVATE payment (launch fee + dev buy) to QUBIT's shielded address (unsignedTxs is unused).
+        // live (custodial): one PRIVATE payment (launch fee + dev buy) to AGORAND's shielded address (unsignedTxs is unused).
         // Then confirm step "finalize"; the company wallet creates the mint + metadata, mints the supply and
         // revokes authorities asynchronously, which we follow via WS coin.updated / GET coin.
         const launchId = resp.launchId;
@@ -349,7 +351,7 @@ export function LaunchForm() {
           patchStep("finalize", { status: "running", error: null });
           let sig = draft.paySig ?? null; // a retry never pays twice
           if (!sig) {
-            // Private payment (confidential transfer) of launch fee + dev buy to QUBIT's shielded address.
+            // Private payment (confidential transfer) of launch fee + dev buy to AGORAND's shielded address.
             // The server's quoted amount wins (tier discounts); falls back to config fee + dev buy.
             const quoted = readPayAmount(resp);
             const amount = quoted ?? payment;
@@ -428,7 +430,8 @@ export function LaunchForm() {
         return;
       }
       setPhase("done");
-      storage.remove(DRAFT_KEY, true); // next launch gets a fresh key + idempotency key
+      storage.remove(DRAFT_KEY, true);
+      storage.remove(LEGACY_DRAFT_KEY, true); // next launch gets a fresh key + idempotency key
     } catch (e) {
       const msg = e instanceof ApiError && e.offline ? "API offline — nothing was double-submitted. Retry when it's back." : errorMessage(e);
       patchStep(current, { status: "error", error: msg });
@@ -444,11 +447,11 @@ export function LaunchForm() {
     if (!session) return setOpen(true);
     if (!valid) return setSubmitErr("Fix the highlighted fields.");
     if (!keyDownloaded) return setSubmitErr("Download your Quantum Vault keyfile first.");
-    if (!privateReady) return setSubmitErr("Enable your private wallet first. Every QUBIT payment is private.");
+    if (!privateReady) return setSubmitErr("Enable your private wallet first. Every AGORAND payment is private.");
     if (insufficient) return setSubmitErr("Insufficient SOL balance for this launch.");
     if (live) {
       if (balanceUnknown) return setSubmitErr("Couldn't read your SOL balance. Check your connection and try again.");
-      if (!companyWallet) return setSubmitErr("Live launches are unavailable: QUBIT's private wallet address is not configured.");
+      if (!companyWallet) return setSubmitErr("Live launches are unavailable: AGORAND's private wallet address is not configured.");
       setSubmitErr(null);
       return setConfirming(true); // explicit mainnet confirmation before the wallet prompt
     }
@@ -526,11 +529,11 @@ export function LaunchForm() {
 
   return (
     <form onSubmit={submit} className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]" data-testid="launch-form" noValidate>
-      <div className="space-y-4">
+      <div className="space-y-6">
         <Card className="space-y-4">
           <SectionTitle>Identity</SectionTitle>
           <div className="flex gap-4">
-            <label className="grid h-24 w-24 shrink-0 cursor-pointer place-items-center overflow-hidden rounded-2xl border border-dashed border-fg/20 hover:border-fg/50" aria-label="Upload image">
+            <label className="grid h-24 w-24 shrink-0 cursor-pointer place-items-center overflow-hidden surface-quiet !rounded-2xl hover:border-fg/50" aria-label="Upload image">
               {image ? (
                 // eslint-disable-next-line @next/next/no-img-element -- local blob preview
                 <img src={image.url} alt="Coin image preview" className="h-full w-full object-cover" />
@@ -580,7 +583,7 @@ export function LaunchForm() {
                 aria-checked={launchType === t}
                 key={t}
                 onClick={() => setLaunchType(t)}
-                className={`rounded-xl p-4 text-left ${launchType === t ? "border-2 border-fg" : "border border-fg/10 text-ash"}`}
+                className={`rounded-2xl p-4 text-left transition-colors ${launchType === t ? "bg-fg/[0.05] ring-2 ring-inset ring-fg" : "bg-fg/[0.02] text-ash hover:bg-fg/[0.04]"}`}
               >
                 <p className="font-semibold capitalize text-fg">{t}</p>
                 <p className="mt-1 text-xs">
@@ -610,9 +613,9 @@ export function LaunchForm() {
             <label className="label" htmlFor="l-dev">Dev buy (SOL)</label>
             <input id="l-dev" className="input font-mono" inputMode="decimal" value={devBuy} onChange={(e) => setDevBuy(e.target.value)} />
             {field("devBuy")}
-            <p className="mt-1 text-xs text-ash">Dev tokens are held by the company wallet in your WOTS-sealed vault, with a {config ? formatMinutes(config.vaultTimelockSec) : "24h"} public timelock enforced by the QUBIT service.</p>
+            <p className="mt-1 text-xs text-ash">Dev tokens are held by the company wallet in your WOTS-sealed vault, with a {config ? formatMinutes(config.vaultTimelockSec) : "24h"} public timelock enforced by the AGORAND service.</p>
           </div>
-          <div className="rounded-xl border border-fg/10 p-3">
+          <div className="rounded-2xl bg-fg/[0.03] p-3">
             <label className="flex min-h-[44px] items-center gap-3 text-sm">
               <input type="checkbox" checked={entangleOn} onChange={(e) => setEntangleOn(e.target.checked)} className="h-5 w-5 accent-fg" />
               <IconEntangled className="h-4 w-4" /> Entangle with another coin (optional)
@@ -632,7 +635,7 @@ export function LaunchForm() {
                       <ul className="space-y-1">
                         {eResults.map((c) => (
                           <li key={c.id}>
-                            <button type="button" onClick={() => setEntangleCoin(c)} className="flex min-h-[44px] w-full items-center gap-2 rounded-lg px-2 text-left text-sm hover:bg-graphite">
+                            <button type="button" onClick={() => setEntangleCoin(c)} className="flex min-h-[44px] w-full items-center gap-2 rounded-lg px-2 text-left text-sm hover:bg-fg/[0.05]">
                               <CoinImage coin={c} size={24} /> {c.name} <span className="font-mono text-ash">${c.ticker}</span>
                             </button>
                           </li>
@@ -664,7 +667,7 @@ export function LaunchForm() {
         </Card>
       </div>
 
-      <div className="space-y-4 lg:sticky lg:top-20 lg:self-start">
+      <div className="space-y-6 lg:sticky lg:top-20 lg:self-start">
         <div>
           <p className="label">Preview</p>
           <PreviewCard coin={preview} />
@@ -676,8 +679,8 @@ export function LaunchForm() {
             <Row k="Dev buy" v={devBuyLamports !== null ? `${lamportsToSol(devBuyLamports, 6)} SOL` : "—"} />
             <Row k={`Network fee (est., ${CHAIN_TX_COUNT} tx)`} v={`${lamportsToSol(network, 6)} SOL`} />
             <Row k="Priority fee (est.)" v={`${lamportsToSol(priority, 6)} SOL`} />
-            <Row k="Mint, metadata, rent" v="paid by QUBIT" />
-            <div className="my-2 border-t border-fg/10" />
+            <Row k="Mint, metadata, rent" v="paid by AGORAND" />
+            <div className="qb-hair my-3" />
             <Row k="Total (est.)" v={total !== null ? `${lamportsToSol(total, 6)} SOL` : "—"} strong />
             {live && <Row k="Private balance" v={privateSol !== null ? `${lamportsToSol(privateSol, 6)} SOL` : "enable private wallet"} />}
             {live && <Row k="Public balance needed (+0.01 SOL buffer)" v={required !== null ? `${lamportsToSol(required, 6)} SOL` : "—"} />}
@@ -686,26 +689,26 @@ export function LaunchForm() {
           {simulated && <p className="mt-2 text-[11px] text-ash">Paper mode: transactions are simulated, no SOL is spent.</p>}
           {live && (
             <p className="mt-2 text-[11px] text-ash">
-              You make one private payment (launch fee + dev buy) to QUBIT&apos;s private wallet. If your private balance is short, the difference is deposited from your public
+              You make one private payment (launch fee + dev buy) to AGORAND&apos;s private wallet. If your private balance is short, the difference is deposited from your public
               wallet first — that deposit is public on-chain; the payment after it is private. Custody: company wallet <CompanyWalletLink />.
             </p>
           )}
           {insufficient && (
-            <p className="mt-2 flex items-center gap-2 rounded-lg border-2 border-fg p-2 text-xs font-semibold" role="alert" data-testid="insufficient-balance">
+            <p className="mt-2 flex items-center gap-2 rounded-xl ring-2 ring-inset ring-fg/70 p-2 text-xs font-semibold" role="alert" data-testid="insufficient-balance">
               <IconAlert className="h-4 w-4" /> Insufficient balance.
             </p>
           )}
           <CustodialNotice topic="launch" className="mt-3" />
         </Card>
-        {paused && <p className="flex items-center gap-2 rounded-xl border-2 border-fg p-3 text-sm font-semibold"><IconAlert className="h-4 w-4" />Launches are paused by the platform.</p>}
+        {paused && <p className="flex items-center gap-2 rounded-2xl ring-2 ring-inset ring-fg/70 p-3 text-sm font-semibold"><IconAlert className="h-4 w-4" />Launches are paused by the platform.</p>}
         {submitErr && <p className="flex items-start gap-2 text-sm font-semibold" role="alert" data-testid="launch-error"><IconAlert className="mt-0.5 h-4 w-4 shrink-0" />{submitErr}</p>}
         {session && confirming && live && payment !== null && companyWallet ? (
-          <Card className="space-y-3 border-2 border-fg" data-testid="launch-confirm-step">
+          <Card className="space-y-3 !ring-2 !ring-fg" data-testid="launch-confirm-step">
             <p className="text-sm font-semibold" role="alert">
               You are paying {lamportsToSol(payment, 9)} SOL privately on {clusterName} to {shortAddr(companyWallet)}
             </p>
             <p className="text-xs text-ash">
-              Recipient: QUBIT&apos;s private wallet <AccountLink addr={companyWallet} /> (Helius Privacy Rings; the amount is encrypted on-chain). Plus ~{lamportsToSol(network + priority, 6)} SOL network fees. This is a real, irreversible transfer.
+              Recipient: AGORAND&apos;s private wallet <AccountLink addr={companyWallet} /> (Helius Privacy Rings; the amount is encrypted on-chain). Plus ~{lamportsToSol(network + priority, 6)} SOL network fees. This is a real, irreversible transfer.
             </p>
             {payNote && <p className="text-xs text-ash" aria-live="polite">{payNote}</p>}
             <div className="flex gap-2">
@@ -760,22 +763,22 @@ function Row({ k, v, strong }: { k: string; v: string; strong?: boolean }) {
 
 function PreviewCard({ coin }: { coin: Coin }) {
   return (
-    <div className={`glass flex flex-col gap-3 p-4 ${coin.status === "superposition" ? "qb-superpose border" : ""}`} data-testid="launch-preview">
+    <div className={`surface flex flex-col gap-3 p-5 ${coin.status === "superposition" ? "qb-superpose qb-shimmer" : ""}`} data-testid="launch-preview">
       <div className="flex items-start gap-3">
         {coin.imageUrl ? (
           // eslint-disable-next-line @next/next/no-img-element -- local blob preview
           <img src={coin.imageUrl} alt="" className="h-16 w-16 rounded-xl object-cover" />
         ) : (
-          <div className="grid h-16 w-16 place-items-center rounded-xl bg-graphite font-mono text-xs text-ash">{coin.ticker.slice(0, 3)}</div>
+          <div className="grid h-16 w-16 place-items-center rounded-xl bg-fg/[0.07] font-mono text-xs text-ash">{coin.ticker.slice(0, 3)}</div>
         )}
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
-            <p className="truncate font-semibold">{coin.name}</p>
+            <p className="truncate font-display text-lg font-semibold">{coin.name}</p>
             <ScoreBadge score={coin.score.total} />
           </div>
           <p className="font-mono text-xs text-ash">${coin.ticker}</p>
           <div className="mt-2 flex flex-wrap gap-1">
-            {coin.status === "superposition" && <Badge className="qb-superpose">Superposition</Badge>}
+            {coin.status === "superposition" && <Badge className="qb-superpose qb-shimmer !border-transparent"><span className="qb-flicker">Superposition</span></Badge>}
             <CloneBadge status={coin.cloneStatus} />
             {coin.entangledWith && <Badge>Entangled</Badge>}
           </div>
@@ -811,7 +814,7 @@ function CloneWarning({ state, ticker }: { state: { loading: boolean; data: Clon
         <p className="flex items-center gap-2 text-xs"><IconCheck className="h-3.5 w-3.5" /> ${d.ticker} looks original.</p>
       )}
       {!d.dexscreenerAvailable && (
-        <p className="flex items-center gap-2 text-xs text-ash"><IconAlert className="h-3.5 w-3.5" /> External source (DexScreener) is unavailable — only QUBIT coins were checked.</p>
+        <p className="flex items-center gap-2 text-xs text-ash"><IconAlert className="h-3.5 w-3.5" /> External source (DexScreener) is unavailable — only AGORAND coins were checked.</p>
       )}
     </div>
   );

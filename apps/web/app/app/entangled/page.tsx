@@ -43,27 +43,27 @@ export default function EntangledPage() {
 
   return (
     <div>
-      <PageHeader title="Entangled Pairs" subtitle="Two coins, one fate: a share of every buy on one automatically buys the other." />
+      <PageHeader eyebrow="Shared fate" title="Entangled Pairs" subtitle="Two coins, one fate: a share of every buy on one automatically buys the other." />
       {error ? (
         <ErrorState error={error} onRetry={reload} />
       ) : loading && !data ? (
-        <div className="space-y-3">{Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-[72px] w-full rounded-2xl" />)}</div>
+        <div className="space-y-3">{Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-[76px] w-full rounded-3xl" />)}</div>
       ) : !data?.length ? (
         <Empty title="No entangled pairs yet" body="Entangle a new launch with an existing coin from the Launch page." />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-          <ul className="space-y-2">
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+          <ul className="space-y-3">
             {data.map((p) => {
               const active = selected?.id === p.id;
               const ended = now > 0 && Date.parse(p.endsAt) < now;
               return (
                 <li key={p.id}>
-                  <div className={`glass flex flex-wrap items-center gap-3 p-3 ${active ? "border-2 border-fg" : ""}`}>
+                  <div className={`flex flex-wrap items-center gap-3 p-4 transition-colors ${active ? "surface !bg-fg/[0.06] !ring-fg/40" : "surface-quiet"}`}>
                     <CoinChip coin={coins[p.coinA]} id={p.coinA} />
                     <IconEntangled className="h-4 w-4 shrink-0 text-ash" />
                     <CoinChip coin={coins[p.coinB]} id={p.coinB} />
                     <div className="ml-auto flex items-center gap-3 text-xs">
-                      <span className="font-mono">{bpsToPct(p.bps)}</span>
+                      <span className="qb-numeral font-display text-base font-medium">{bpsToPct(p.bps)}</span>
                       <span className="font-mono text-ash">{lamportsToSol(p.totalRoutedLamports, 3)} SOL routed</span>
                       <span className="text-ash">{ended ? "ended" : `ends ${new Date(p.endsAt).toLocaleDateString()}`}</span>
                       <button className="btn-ghost min-h-[40px] px-3 text-xs" onClick={() => setSelected(p)} aria-pressed={active}>Chart</button>

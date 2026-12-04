@@ -20,7 +20,7 @@ function KV({ value, depth = 0 }: { value: unknown; depth?: number }) {
     return (
       <ul className="space-y-1">
         {value.slice(0, 50).map((v, i) => (
-          <li key={i} className="rounded-lg border border-fg/10 p-2"><KV value={v} depth={depth + 1} /></li>
+          <li key={i} className="rounded-xl bg-fg/[0.03] p-2"><KV value={v} depth={depth + 1} /></li>
         ))}
       </ul>
     );
@@ -170,7 +170,7 @@ function Pauses({ cfg, onSaved }: { cfg: AdminConfig; onSaved: (c: AdminConfig) 
       <SectionTitle>Pause switches</SectionTitle>
       <ul className="space-y-2">
         {(["global", "launches", "payouts", "batches"] as const).map((k) => (
-          <li key={k} className={`flex items-center justify-between rounded-xl p-3 ${cfg.paused[k] ? "border-2 border-fg" : "border border-fg/10"}`}>
+          <li key={k} className={`flex items-center justify-between rounded-2xl p-3 ${cfg.paused[k] ? "bg-fg/[0.05] ring-2 ring-inset ring-fg" : "bg-fg/[0.03]"}`}>
             <span className="flex items-center gap-2 text-sm capitalize">{cfg.paused[k] && <IconAlert className="h-4 w-4" />}{k}</span>
             <button
               role="switch"
@@ -178,7 +178,7 @@ function Pauses({ cfg, onSaved }: { cfg: AdminConfig; onSaved: (c: AdminConfig) 
               aria-label={`Pause ${k}`}
               disabled={busy === k}
               onClick={() => toggle(k)}
-              className={`relative h-7 w-12 rounded-full transition-colors ${cfg.paused[k] ? "bg-fg" : "border border-fg/30 bg-black"}`}
+              className={`relative h-7 w-12 rounded-full transition-colors ${cfg.paused[k] ? "bg-fg" : "border border-fg/30 bg-black/40"}`}
             >
               <span className={`absolute top-1 h-5 w-5 rounded-full transition-all ${cfg.paused[k] ? "left-6 bg-black" : "left-1 bg-ash"}`} />
             </button>
@@ -263,23 +263,23 @@ export default function AdminPage() {
     reloadPublicConfig();
   };
 
-  if (status === "loading" || status === "signing") return <Skeleton className="h-[200px] w-full rounded-2xl" />;
+  if (status === "loading" || status === "signing") return <Skeleton className="h-[200px] w-full rounded-3xl" />;
   if (!isAdmin) return <Empty title="Not authorized" body="This area is restricted to platform administrators." />;
 
   return (
     <div>
-      <PageHeader title="Admin" subtitle="Platform controls. Every change is applied server-side and logged." />
+      <PageHeader eyebrow="Restricted" title="Admin" subtitle="Platform controls. Every change is applied server-side and logged." />
       {error ? (
         <ErrorState error={error} onRetry={reload} />
       ) : !cfg ? (
-        <Skeleton className="h-[400px] w-full rounded-2xl" />
+        <Skeleton className="h-[400px] w-full rounded-3xl" />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
-          <div className="space-y-4">
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div className="space-y-6">
             <ConfigEditor key={JSON.stringify(cfg)} cfg={cfg} onSaved={saved} />
             <Moderation />
           </div>
-          <div className="space-y-4">
+          <div className="space-y-6">
             <Pauses cfg={cfg} onSaved={saved} />
             <Faucet cfg={cfg} />
             <StatusCard title="Reconciliation" load={() => api.admin.recon()} k="admin-recon" />

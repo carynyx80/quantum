@@ -16,26 +16,29 @@ function Row({ coin, batch, now }: { coin: Coin; batch: SuperpositionBatch | und
   const ws = start ? Date.parse(start) : null;
   const we = end ? Date.parse(end) : null;
   return (
-    <Link href={`/app/coin/${coin.id}`} className="glass qb-superpose flex flex-col gap-3 border p-4 sm:flex-row sm:items-center" data-testid="superposition-row">
+    <Link href={`/app/coin/${coin.id}`} className="surface qb-tile qb-superpose qb-shimmer flex flex-col gap-5 p-5 sm:flex-row sm:items-center" data-testid="superposition-row">
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <CoinImage coin={coin} size={48} />
         <div className="min-w-0">
-          <p className="truncate font-semibold">{coin.name} <span className="font-mono text-xs text-ash">${coin.ticker}</span></p>
-          <p className="text-xs text-ash">{start && end ? windowLabel(coin, start, end) : "Window pending"}</p>
+          <p className="truncate font-display text-lg font-semibold">{coin.name} <span className="font-mono text-xs font-normal text-ash">${coin.ticker}</span></p>
+          <p className="mt-0.5 text-xs text-ash">{start && end ? windowLabel(coin, start, end) : "Window pending"}</p>
         </div>
       </div>
-      <div className="grid grid-cols-3 gap-4 text-xs sm:w-[420px]">
-        <div>
-          <p className="uppercase tracking-widest text-ash">Committed</p>
-          <p className="font-mono">{batch ? `${lamportsToSol(batch.totalCommittedLamports, 3)} SOL` : "—"}</p>
+      <div className="grid grid-cols-3 gap-4 sm:w-[440px]">
+        <div className="min-w-0">
+          <p className="qb-eyebrow">Committed</p>
+          <p className="qb-numeral mt-1.5 truncate font-display text-xl font-medium">
+            {batch ? lamportsToSol(batch.totalCommittedLamports, 3) : "—"}
+            {batch && <span className="ml-1 font-mono text-[10px] font-normal tracking-normal text-ash">SOL</span>}
+          </p>
         </div>
-        <div>
-          <p className="uppercase tracking-widest text-ash">Commits</p>
-          <p className="font-mono">{batch?.commitCount ?? "—"}</p>
+        <div className="min-w-0">
+          <p className="qb-eyebrow">Commits</p>
+          <p className="qb-numeral mt-1.5 font-display text-xl font-medium">{batch?.commitCount ?? "—"}</p>
         </div>
-        <div>
-          <p className="uppercase tracking-widest text-ash">Window</p>
-          <p className="font-mono">
+        <div className="min-w-0">
+          <p className="qb-eyebrow">Window</p>
+          <p className="qb-flicker mt-2 truncate font-mono text-xs">
             {!now || ws === null || we === null ? "—" : now < ws ? `opens ${formatDuration(ws - now)}` : now < we ? `open · ${formatDuration(we - now)}` : "collapsing"}
           </p>
         </div>
@@ -77,17 +80,18 @@ export default function SuperpositionPage() {
   return (
     <div>
       <PageHeader
+        eyebrow="Sealed batches"
         title="Superposition"
         subtitle="Mints hidden until collapse. Everyone commits; at one sealed moment inside the window, all commits clear at a single price. Snipers get nothing to snipe."
       />
       {error ? (
         <ErrorState error={error} onRetry={reload} />
       ) : loading && !data ? (
-        <div className="space-y-3">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-[84px] w-full rounded-2xl" />)}</div>
+        <div className="space-y-4">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-[96px] w-full rounded-3xl" />)}</div>
       ) : !data?.items.length ? (
         <Empty title="Nothing in superposition right now" body="New superposition launches appear here live." />
       ) : (
-        <div className="space-y-3">{data.items.map((c) => <Row key={c.id} coin={c} batch={batches[c.id]} now={now} />)}</div>
+        <div className="space-y-4">{data.items.map((c) => <Row key={c.id} coin={c} batch={batches[c.id]} now={now} />)}</div>
       )}
     </div>
   );

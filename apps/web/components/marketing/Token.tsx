@@ -5,33 +5,33 @@ const fmtTokens = (b: bigint) => new Intl.NumberFormat("en-US", { notation: "com
 
 export function Token() {
   return (
-    <section id="token" aria-labelledby="token-title" className="scroll-mt-24 border-t border-fg/[0.06] px-5 py-24 sm:px-8 md:py-32">
+    <section id="token" aria-labelledby="token-title" className="relative isolate scroll-mt-20 px-5 py-28 sm:px-8 md:py-40">
       <div className="mx-auto max-w-6xl">
         <Reveal>
-          <p className="label">$QUBIT</p>
-          <h2 id="token-title" className="mt-3 max-w-3xl text-4xl font-semibold leading-[1.02] tracking-tightest sm:text-5xl md:text-6xl">
+          <p className="label font-mono">$AGORAND</p>
+          <h2 id="token-title" className="mt-3 max-w-3xl font-display text-4xl font-semibold leading-[1.02] tracking-tightest sm:text-5xl md:text-6xl">
             The platform pays the people who hold it.
           </h2>
         </Reveal>
         <div className="mt-12 grid gap-4 md:grid-cols-3">
           {[
-            { t: "Holder share", d: "A cut of every platform fee streams to $QUBIT holders, claimable in-app." },
-            { t: "Buyback", d: "A fixed portion of fees buys $QUBIT on the open market." },
+            { t: "Holder share", d: "A cut of every platform fee streams to $AGORAND holders, claimable in-app." },
+            { t: "Buyback", d: "A fixed portion of fees buys $AGORAND on the open market." },
             { t: "Reserve", d: "The remainder funds operations and a safety reserve." },
           ].map((c, i) => (
             <Reveal key={c.t} delay={i * 0.08}>
-              <div className="glass h-full p-6">
+              <div className="surface h-full p-6">
                 <h3 className="text-lg font-semibold tracking-tight">{c.t}</h3>
                 <p className="mt-2 text-sm leading-relaxed text-ash-light">{c.d}</p>
               </div>
             </Reveal>
           ))}
         </div>
-        <p className="mt-4 text-xs text-ash">Exact split is set in QUBIT platform config and shown live inside the app.</p>
+        <p className="mt-4 text-xs text-ash">Exact split is set in AGORAND platform config and shown live inside the app.</p>
         <Reveal className="mt-12">
-          <div className="glass overflow-x-auto">
+          <div className="surface overflow-x-auto">
             <table className="w-full min-w-[480px] text-left text-sm">
-              <caption className="sr-only">$QUBIT holder tiers</caption>
+              <caption className="sr-only">$AGORAND holder tiers</caption>
               <thead className="text-ash">
                 <tr className="border-b border-fg/[0.08]">
                   <th scope="col" className="label px-6 py-4 font-normal">Tier</th>

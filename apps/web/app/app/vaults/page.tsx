@@ -58,7 +58,7 @@ function RequestWithdrawal({ vault, onDone }: { vault: VaultView; onDone: (w: Va
       const seed = wots.fromHex(key.seedHex);
       const nextHash = wots.pubkeyHash(seed, key.keyIndex + 1);
       const vaultBytes = bs58.decode(vault.address);
-      // nonce = the vault's withdrawal nonce (tracked by the QUBIT service)
+      // nonce = the vault's withdrawal nonce (tracked by the AGORAND service)
       const nonce = BigInt(vault.withdrawalNonce);
       const msg = wots.withdrawalMessage(vaultBytes, nonce, amt, asset === "sol" ? 1 : 0, nextHash);
       const sig = wots.sign(seed, key.keyIndex, msg);
@@ -82,7 +82,7 @@ function RequestWithdrawal({ vault, onDone }: { vault: VaultView; onDone: (w: Va
 
   if (rotated)
     return (
-      <div className="rounded-2xl border-[3px] border-fg p-4" role="alert" data-testid="rotated-key">
+      <div className="surface p-5 !ring-[3px] !ring-fg" role="alert" data-testid="rotated-key">
         <p className="flex items-center gap-2 font-semibold"><IconAlert className="h-4 w-4" /> Your vault key rotated to #{rotated.keyIndex}</p>
         <p className="mt-1 text-sm text-ash-light">
           The previous key is now spent (one-time signature). Download the updated keyfile now — you need it for the next request.
@@ -105,7 +105,7 @@ function RequestWithdrawal({ vault, onDone }: { vault: VaultView; onDone: (w: Va
 
   return (
     <form onSubmit={submit} className="space-y-3" data-testid="withdraw-form">
-      <label className="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-xl border border-dashed border-fg/20 px-3 text-sm hover:border-fg/50">
+      <label className="flex min-h-[44px] cursor-pointer items-center gap-3 surface-quiet !rounded-2xl px-3 text-sm transition-colors hover:bg-fg/[0.04]">
         <IconUpload className="h-4 w-4" />
         <span className="flex-1">{key ? `Keyfile loaded · key #${key.keyIndex}` : "Load vault keyfile (.json, read locally)"}</span>
         <input type="file" accept="application/json,.json" className="sr-only" onChange={(e) => { void onFile(e.target.files?.[0]); e.target.value = ""; }} />
@@ -228,7 +228,7 @@ export default function VaultsPage() {
 
   return (
     <div>
-      <PageHeader title="Vaults" subtitle="Your dev allocation and creator fees, sealed by a post-quantum Winternitz key and a public timelock." />
+      <PageHeader eyebrow="WOTS-sealed" title="Vaults" subtitle="Your dev allocation and creator fees, sealed by a post-quantum Winternitz key and a public timelock." />
       <CustodialNotice topic="vault" className="mb-4" />
       {!wallet ? (
         <NeedWallet what="manage your vaults" />
@@ -237,13 +237,13 @@ export default function VaultsPage() {
       ) : error ? (
         <ErrorState error={error} onRetry={reload} />
       ) : !data ? (
-        <Skeleton className="h-[260px] w-full rounded-2xl" />
+        <Skeleton className="h-[260px] w-full rounded-3xl" />
       ) : mine.length === 0 ? (
         <Empty title="No vaults" body="Launching a coin creates a quantum vault for your dev allocation.">
           <Link href="/app/launch" className="btn-primary">Launch a coin</Link>
         </Empty>
       ) : (
-        <div className="space-y-4">{mine.map((v) => <VaultCard key={v.coinId} vault={v} />)}</div>
+        <div className="space-y-6">{mine.map((v) => <VaultCard key={v.coinId} vault={v} />)}</div>
       )}
     </div>
   );

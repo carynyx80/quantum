@@ -23,7 +23,7 @@ export function IntentStatusLine({ state, onResume, canResume, testId = "intent-
   const pay = paymentSig ?? intent?.paymentSignature ?? null;
 
   return (
-    <div className="rounded-xl border border-fg/10 p-3 text-xs" data-testid={testId} data-status={status ?? stage} aria-live="polite">
+    <div className="rounded-2xl bg-fg/[0.03] p-3 text-xs" data-testid={testId} data-status={status ?? stage} aria-live="polite">
       {stage === "creating" ? (
         <p className="text-ash">Preparing order…</p>
       ) : simulated && status === "settled" ? (

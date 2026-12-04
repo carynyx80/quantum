@@ -7,7 +7,7 @@ import { VaultSummary, WithdrawalRow } from "@/components/app/coin/VaultPanel";
 import { useConfig } from "@/components/app/ConfigProvider";
 import { PrivateWalletCard } from "@/components/app/privacy/PrivateWalletCard";
 import { useSession } from "@/components/app/SessionProvider";
-import { Card, Empty, ErrorState, NeedWallet, PageHeader, SectionTitle, Skeleton, Stat, TxLink } from "@/components/app/ui";
+import { Card, Empty, ErrorState, NeedWallet, Numeral, PageHeader, SectionTitle, Skeleton, TxLink } from "@/components/app/ui";
 import { api, ApiError, type Profile, type VaultView } from "@/lib/api";
 import { formatTokens, lamportsToSol, shortAddr, timeAgo } from "@/lib/format";
 import { useAsync, useNow } from "@/lib/hooks";
@@ -43,7 +43,7 @@ export default function PortfolioPage() {
 
   return (
     <div>
-      <PageHeader title="Portfolio" subtitle={wallet ? `Wallet ${shortAddr(wallet, 6)}` : undefined} />
+      <PageHeader eyebrow="Owner-only" title="Portfolio" subtitle={wallet ? `Wallet ${shortAddr(wallet, 6)}` : undefined} />
       {!wallet ? (
         connected ? (
           <Empty title="Sign in to view" body="Portfolios are private: only the signed-in owner can see one. Sign the login message from the wallet menu." />
@@ -55,9 +55,9 @@ export default function PortfolioPage() {
       ) : error ? (
         <ErrorState error={error} onRetry={reload} />
       ) : !data ? (
-        <div className="grid gap-4 md:grid-cols-2">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-[180px] rounded-2xl" />)}</div>
+        <div className="grid gap-4 md:grid-cols-2">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-[180px] rounded-3xl" />)}</div>
       ) : (
-        <div className="space-y-6">
+        <div className="space-y-12">
           <PrivateWalletCard
             assets={Object.values(data.coins)
               .filter((c) => c.mint)
@@ -66,11 +66,11 @@ export default function PortfolioPage() {
           <Card>
             <SectionTitle right={<Link href="/app/rewards" className="text-xs underline underline-offset-2">Rewards</Link>}>Rewards earned</SectionTitle>
             {data.rewards ? (
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                <Stat label="Tier" value={data.rewards.tier} />
-                <Stat label="Accrued" value={`${lamportsToSol(data.rewards.accruedLamports)} SOL`} />
-                <Stat label="Claimed" value={`${lamportsToSol(data.rewards.claimedLamports)} SOL`} />
-                <Stat label="Claimable" value={`${lamportsToSol(data.rewards.claimableLamports)} SOL`} />
+              <div className="grid grid-cols-2 gap-6 sm:grid-cols-4">
+                <Numeral label="Tier" value={<span className="capitalize">{data.rewards.tier}</span>} />
+                <Numeral label="Accrued" value={lamportsToSol(data.rewards.accruedLamports)} unit="SOL" />
+                <Numeral label="Claimed" value={lamportsToSol(data.rewards.claimedLamports)} unit="SOL" />
+                <Numeral label="Claimable" value={lamportsToSol(data.rewards.claimableLamports)} unit="SOL" />
               </div>
             ) : (
               <p className="text-sm text-ash">Rewards unavailable.</p>
@@ -82,11 +82,11 @@ export default function PortfolioPage() {
             {data.profile.holdings.length === 0 ? (
               <Empty title="No holdings" body="Coins you buy or receive from superposition fills show up here." />
             ) : (
-              <Card className="divide-y divide-fg/[0.06] p-0 sm:p-0">
+              <Card className="divide-y divide-fg/[0.04] p-0 sm:p-0">
                 {data.profile.holdings.map((h) => {
                   const c = data.coins[h.coinId];
                   return (
-                    <Link key={h.coinId} href={`/app/coin/${h.coinId}`} className="flex items-center gap-3 p-3 hover:bg-graphite/50">
+                    <Link key={h.coinId} href={`/app/coin/${h.coinId}`} className="flex items-center gap-3 p-3 hover:bg-fg/[0.03]">
                       {c ? <CoinImage coin={c} size={36} /> : <Skeleton className="h-9 w-9" />}
                       <span className="flex-1 truncate text-sm">{c ? <>{c.name} <span className="font-mono text-xs text-ash">${c.ticker}</span></> : h.coinId}</span>
                       <span className="font-mono text-sm">{formatTokens(h.amount)}</span>
@@ -100,9 +100,9 @@ export default function PortfolioPage() {
           {data.profile.openCommits.length > 0 && (
             <section>
               <SectionTitle>Open superposition commits</SectionTitle>
-              <Card className="divide-y divide-fg/[0.06] p-0 text-sm sm:p-0">
+              <Card className="divide-y divide-fg/[0.04] p-0 text-sm sm:p-0">
                 {data.profile.openCommits.map((c) => (
-                  <Link key={c.id} href={`/app/coin/${c.coinId}`} className="flex items-center justify-between gap-3 p-3 hover:bg-graphite/50">
+                  <Link key={c.id} href={`/app/coin/${c.coinId}`} className="flex items-center justify-between gap-3 p-3 hover:bg-fg/[0.03]">
                     <span>{data.coins[c.coinId] ? `$${data.coins[c.coinId]!.ticker}` : c.coinId}</span>
                     <span className="font-mono">{lamportsToSol(c.lamports)} SOL</span>
                   </Link>
@@ -118,7 +118,7 @@ export default function PortfolioPage() {
                 <Link href="/app/launch" className="btn-primary">Launch a coin</Link>
               </Empty>
             ) : (
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{data.profile.created.map((c) => <CoinCard key={c.id} coin={c} />)}</div>
+              <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">{data.profile.created.map((c) => <CoinCard key={c.id} coin={c} />)}</div>
             )}
           </section>
 
@@ -131,7 +131,7 @@ export default function PortfolioPage() {
               <div className="space-y-3">
                 {data.vaults.map((v) => (
                   <Card key={v.coinId}>
-                    <p className="mb-3 text-sm font-medium">{data.coins[v.coinId]?.name ?? v.coinId}</p>
+                    <p className="mb-4 font-display text-lg font-medium">{data.coins[v.coinId]?.name ?? v.coinId}</p>
                     <VaultSummary vault={v} />
                     {v.pendingWithdrawals.length > 0 && (
                       <ul className="mt-3 space-y-2">{v.pendingWithdrawals.map((w) => <WithdrawalRow key={w.id} w={w} now={now} simulated={simulated} />)}</ul>
@@ -145,7 +145,7 @@ export default function PortfolioPage() {
           {data.profile.trades.length > 0 && (
             <section>
               <SectionTitle>Recent trades</SectionTitle>
-              <Card className="divide-y divide-fg/[0.06] p-0 text-xs sm:p-0">
+              <Card className="divide-y divide-fg/[0.04] p-0 text-xs sm:p-0">
                 {data.profile.trades.slice(0, 25).map((t) => (
                   <div key={t.signature} className="grid grid-cols-[48px_1fr_1fr_auto] items-center gap-2 p-3 font-mono">
                     <span className={t.side === "buy" ? "font-bold" : "text-ash"}>{t.side.toUpperCase()}</span>
