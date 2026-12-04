@@ -15,6 +15,36 @@ export async function ledgerCustodyLamports(ctx: Ctx): Promise<bigint> {
 }
 
 /**
+ * One-time correction for a ledger that only holds pre-launch wallet history: before the indexer started at the
+ * wallet's tip, it booked the company wallet's older inflows (company:unidentified) without the outflows that followed,
+ * so custody exceeded the real balance. Only when NO platform activity exists (every journal is an inflow or recon
+ * entry, no intents): reverse those inflows and re-base the opening to the real wallet balance, as one balanced
+ * journal (nothing is deleted). Idempotent per journal key; never runs once real activity exists.
+ */
+export async function rebasePreLaunch(ctx: Ctx, wallet: bigint, ledger: bigint, now: Date): Promise<boolean> {
+  if ((await ctx.store.listLedger({ journalId: "recon:rebase:v1" })).length > 0) return false;
+  if ((await ctx.store.listIntents({})).length > 0) return false;
+  const all = await ctx.store.listLedger();
+  if (all.length === 0 || all.some((e) => !e.journalId.startsWith("inflow:") && !e.journalId.startsWith("recon:"))) return false;
+  const unidentified = await ctx.store.accountBalance("company:unidentified");
+  const opening = await ctx.store.accountBalance("company:opening");
+  const otherCustody = ledger - unidentified - opening;
+  const targetOpening = wallet - otherCustody;
+  const lines = [];
+  if (unidentified !== 0n) lines.push(unidentified > 0n ? cr("company:unidentified", unidentified, "pre-launch history reversed") : dr("company:unidentified", -unidentified), unidentified > 0n ? dr("external:unidentified", unidentified) : cr("external:unidentified", -unidentified));
+  const dOpen = targetOpening - opening;
+  if (dOpen !== 0n) lines.push(dOpen > 0n ? dr("company:opening", dOpen, "re-based to wallet balance") : cr("company:opening", -dOpen, "re-based to wallet balance"), dOpen > 0n ? cr("equity:opening", dOpen) : dr("equity:opening", -dOpen));
+  if (lines.length === 0) return false;
+  await post(ctx.store, "recon:rebase:v1", lines, now);
+  // the old history is now accounted for by the opening: the indexer resumes from the wallet's current tip
+  const { INDEXER_CURSOR_ID } = await import("../indexer/indexer.js");
+  const tip = (await ctx.rpc.signaturesForAddress(ctx.config.companyWalletAddress, { limit: 1 }))[0];
+  if (tip) await ctx.store.setCursor({ id: INDEXER_CURSOR_ID, slot: tip.slot, lastSignature: tip.signature });
+  ctx.log.warn({ reversedUnidentified: unidentified.toString(), openingDelta: dOpen.toString(), wallet: wallet.toString() }, "recon: pre-launch ledger re-based to the real wallet balance");
+  return true;
+}
+
+/**
  * Tokens of `coin` the company ATA must hold:
  *   unsold curve inventory (realToken) + migration reserve (TOTAL - CURVE supply) + dev vault
  *   + entangled custody (holder rows owned by other coins' vault custody IDs) + unpaid token payouts.
@@ -52,6 +82,7 @@ export async function runRecon(ctx: Ctx, opts: { retries?: number; retryDelayMs?
   let problems: string[] = [];
   const warnings: string[] = [];
   const attempts = ctx.config.mode === "live" ? (opts.retries ?? 3) : 1;
+  let rebased = false;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     problems = [];
     warnings.length = 0;
@@ -76,6 +107,7 @@ export async function runRecon(ctx: Ctx, opts: { retries?: number; retryDelayMs?
           const wallet = publicSol + (shielded.get(RING_SOL) ?? 0n);
           r.shielded = { solLamports: (shielded.get(RING_SOL) ?? 0n).toString(), publicSolLamports: publicSol.toString() };
           let ledger = await ledgerCustodyLamports(ctx);
+          if (wallet !== ledger && (await rebasePreLaunch(ctx, wallet, ledger, now))) { ledger = await ledgerCustodyLamports(ctx); rebased = true; }
           if ((await ctx.store.listLedger({ journalId: "recon:opening" })).length === 0) {
             const diff = wallet - ledger;
             if (diff !== 0n) {
@@ -124,6 +156,8 @@ export async function runRecon(ctx: Ctx, opts: { retries?: number; retryDelayMs?
   for (const w of warnings) ctx.alert(`recon warning: ${w}`);
   if (problems.length === 0) {
     r.healthy = true;
+    // the pause came only from the pre-launch history drift (nothing was ever paid): lift it with the correction
+    if (rebased) await setPaused(ctx, { payouts: false, batches: false });
     r.message = warnings.length ? `ok (warnings: ${warnings.join("; ")})` : "ok";
     return;
   }

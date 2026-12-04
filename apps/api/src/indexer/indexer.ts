@@ -20,7 +20,7 @@ import { A, cr, dr, post } from "../services/ledger.js";
  *  - token inflow to a company token account with no memo => admin alert (recon reports the surplus)
  */
 const MEMO_RE = /^qubit:v1:([0-9a-f-]{36})$/i;
-const CURSOR_ID = "company-wallet";
+export const INDEXER_CURSOR_ID = "company-wallet";
 
 export type HandleResult = "handled" | "skipped" | "transient";
 
@@ -109,7 +109,14 @@ export function parseHeliusPayload(body: unknown): { signature: string; slot: nu
 export async function backfill(ctx: Ctx, limit = 100): Promise<number> {
   if (ctx.config.mode !== "live") return 0;
   const addr = ctx.config.companyWalletAddress;
-  const cursor = await ctx.store.getCursor(CURSOR_ID);
+  const cursor = await ctx.store.getCursor(INDEXER_CURSOR_ID);
+  if (!cursor && (await ctx.store.listIntents({})).length === 0) {
+    // First run on a fresh platform: the company wallet's earlier history predates every intent, so none of it is ours
+    // to book (booking old inflows without their outflows would inflate custody). Start from the current tip.
+    const tip = (await ctx.rpc.signaturesForAddress(addr, { limit: 1 }))[0];
+    if (tip) await ctx.store.setCursor({ id: INDEXER_CURSOR_ID, slot: tip.slot, lastSignature: tip.signature });
+    return 0;
+  }
   const all: { signature: string; slot: number; err: unknown }[] = [];
   let before: string | undefined;
   for (let page = 0; page < 10; page++) {
@@ -126,7 +133,7 @@ export async function backfill(ctx: Ctx, limit = 100): Promise<number> {
     if (r === "handled") n++;
     last = s;
   }
-  if (last) await ctx.store.setCursor({ id: CURSOR_ID, slot: last.slot, lastSignature: last.signature });
+  if (last) await ctx.store.setCursor({ id: INDEXER_CURSOR_ID, slot: last.slot, lastSignature: last.signature });
   return n;
 }
 
