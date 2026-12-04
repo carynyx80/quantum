@@ -1,0 +1,232 @@
+// QUBIT API — Postgres schema. All lamport/base-unit amounts are BigInt.
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Coin {
+  id                     String    @id
+  mint                   String?   @unique
+  hiddenMint             String?
+  name                   String
+  ticker                 String
+  tickerNorm             String
+  nameNorm               String
+  description            String
+  imageUrl               String
+  metadataUri            String
+  socials                Json
+  creator                String
+  launchType             String
+  status                 String
+  createdAt              DateTime
+  liveAt                 DateTime?
+  liveSlot               Int?
+  revealWindowStart      DateTime?
+  revealWindowEnd        DateTime?
+  seedCommitment         String?
+  revealedSeed           String?
+  virtualSol             BigInt
+  virtualToken           BigInt
+  realSol                BigInt
+  realToken              BigInt
+  complete               Boolean
+  cloneStatus            String
+  score                  Json
+  entangledWith          String?
+  hidden                 Boolean
+  flagged                Boolean
+  mintAuthorityRevoked   Boolean
+  freezeAuthorityRevoked Boolean
+  devTokens              BigInt
+
+  @@index([tickerNorm])
+  @@index([nameNorm])
+  @@index([createdAt])
+}
+
+model Launch {
+  id             String   @id
+  idempotencyKey String   @unique
+  coinId         String   @unique
+  creator        String
+  steps          Json
+  unsignedTxs    Json
+  createdAt      DateTime
+}
+
+model Batch {
+  coinId           String    @id
+  windowStart      DateTime
+  windowEnd        DateTime
+  revealAt         DateTime
+  seedEnc          String?
+  perWalletCap     BigInt
+  earlyAccessUntil DateTime?
+  paused           Boolean
+  collapsedAt      DateTime?
+  clearingPriceSol String?
+  totalCommitted   BigInt
+  commitCount      Int
+}
+
+model Commit {
+  id             String   @id
+  coinId         String
+  wallet         String
+  lamports       BigInt
+  idempotencyKey String   @unique
+  signature      String?
+  filledTokens   BigInt?
+  refundLamports BigInt?
+  createdAt      DateTime
+
+  @@index([coinId])
+}
+
+model Trade {
+  signature   String   @id
+  coinId      String
+  wallet      String
+  side        String
+  solLamports BigInt
+  tokenAmount BigInt
+  feeLamports BigInt
+  priceSol    String
+  slot        Int
+  blockTime   DateTime
+  isSniper    Boolean
+  source      String
+
+  @@index([coinId, blockTime])
+}
+
+/// Candles are computed on read from Trade (never stored/fabricated).
+
+model Holder {
+  coinId String
+  wallet String
+  amount BigInt
+
+  @@id([coinId, wallet])
+}
+
+model Vault {
+  coinId         String @id
+  address        String
+  owner          String
+  tokenBalance   BigInt
+  solBalance     BigInt
+  sealedLamports BigInt
+  timelockSec    Int
+  wotsPubkeyHash String
+  nonce          Int
+}
+
+model VaultWithdrawal {
+  id           String   @id
+  coinId       String
+  amount       BigInt
+  asset        String
+  requestedAt  DateTime
+  executableAt DateTime
+  status       String
+  signature    String?
+  nonce        Int
+
+  @@unique([coinId, nonce])
+}
+
+model EntangledPair {
+  id           String   @id
+  coinA        String
+  coinB        String
+  bps          Int
+  endsAt       DateTime
+  totalRouted  BigInt
+}
+
+/// Append-only double-entry ledger. No UPDATE/DELETE path exists in the API.
+model LedgerEntry {
+  id             String   @id
+  journalId      String
+  idempotencyKey String
+  lineNo         Int
+  account        String
+  debit          BigInt
+  credit         BigInt
+  memo           String
+  createdAt      DateTime
+
+  @@unique([idempotencyKey, lineNo])
+  @@index([account])
+  @@index([journalId])
+}
+
+model Payout {
+  id             String   @id
+  idempotencyKey String   @unique
+  wallet         String
+  lamports       BigInt
+  status         String
+  signature      String?
+  attempts       Int
+  error          String?
+  createdAt      DateTime
+  updatedAt      DateTime
+
+  @@index([wallet])
+}
+
+model RewardAccrual {
+  id              String   @id
+  wallet          String
+  lamports        BigInt
+  sourceJournalId String
+  createdAt       DateTime
+
+  @@unique([sourceJournalId, wallet])
+  @@index([wallet])
+}
+
+model ChainCursor {
+  id            String  @id
+  slot          Int
+  lastSignature String?
+}
+
+model ProcessedSignature {
+  signature   String   @id
+  slot        Int
+  processedAt DateTime
+}
+
+model AdminConfig {
+  id   String @id
+  data Json
+}
+
+model Nonce {
+  nonce     String   @id
+  wallet    String
+  message   String
+  expiresAt DateTime
+  used      Boolean
+}
+
+model Session {
+  id        String   @id
+  wallet    String
+  createdAt DateTime
+  expiresAt DateTime
+}
+
+model KnownWallet {
+  wallet    String   @id
+  firstSeen DateTime
+}

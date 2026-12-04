@@ -1,0 +1,176 @@
+import type { CloneStatus, CoinStatus, LaunchStep, LaunchType, QuantumScoreBreakdown, Socials, WithdrawalStatus } from "@qubit/shared";
+
+export interface CoinRec {
+  id: string;
+  mint: string | null;
+  /** paper-mode superposition: generated mint kept server-side until collapse */
+  hiddenMint: string | null;
+  name: string;
+  ticker: string;
+  tickerNorm: string;
+  nameNorm: string;
+  description: string;
+  imageUrl: string;
+  metadataUri: string;
+  socials: Socials;
+  creator: string;
+  launchType: LaunchType;
+  status: CoinStatus;
+  createdAt: Date;
+  liveAt: Date | null;
+  liveSlot: number | null;
+  revealWindowStart: Date | null;
+  revealWindowEnd: Date | null;
+  seedCommitment: string | null;
+  revealedSeed: string | null;
+  virtualSol: bigint;
+  virtualToken: bigint;
+  realSol: bigint;
+  realToken: bigint;
+  complete: boolean;
+  cloneStatus: CloneStatus;
+  score: QuantumScoreBreakdown;
+  entangledWith: string | null;
+  hidden: boolean;
+  flagged: boolean;
+  mintAuthorityRevoked: boolean;
+  freezeAuthorityRevoked: boolean;
+  /** tokens bought by the dev (all routed into the vault) */
+  devTokens: bigint;
+}
+
+export interface LaunchRec {
+  id: string;
+  idempotencyKey: string;
+  coinId: string;
+  creator: string;
+  steps: LaunchStep[];
+  unsignedTxs: string[];
+  createdAt: Date;
+}
+
+export interface BatchRec {
+  coinId: string;
+  windowStart: Date;
+  windowEnd: Date;
+  /** SECRET until collapse — never serialized to public responses */
+  revealAt: Date;
+  seedEnc: string | null;
+  perWalletCap: bigint;
+  earlyAccessUntil: Date | null;
+  paused: boolean;
+  collapsedAt: Date | null;
+  clearingPriceSol: string | null;
+  totalCommitted: bigint;
+  commitCount: number;
+}
+
+export interface CommitRec {
+  id: string;
+  coinId: string;
+  wallet: string;
+  lamports: bigint;
+  idempotencyKey: string;
+  signature: string | null;
+  filledTokens: bigint | null;
+  refundLamports: bigint | null;
+  createdAt: Date;
+}
+
+export type TradeSource = "paper" | "indexed" | "superposition" | "entangled" | "dev_buy";
+export interface TradeRec {
+  signature: string;
+  coinId: string;
+  wallet: string;
+  side: "buy" | "sell";
+  solLamports: bigint;
+  tokenAmount: bigint;
+  feeLamports: bigint;
+  priceSol: string;
+  slot: number;
+  blockTime: Date;
+  isSniper: boolean;
+  source: TradeSource;
+}
+
+export interface HolderRec { coinId: string; wallet: string; amount: bigint }
+
+export interface VaultRec {
+  coinId: string;
+  address: string;
+  owner: string;
+  tokenBalance: bigint;
+  solBalance: bigint;
+  /** SOL value sealed (dev buy lamports + sol balance), used by stats */
+  sealedLamports: bigint;
+  timelockSec: number;
+  wotsPubkeyHash: string;
+  /** withdrawal nonce = number of requests made so far (used in the WOTS message) */
+  nonce: number;
+}
+
+export interface WithdrawalRec {
+  id: string;
+  coinId: string;
+  amount: bigint;
+  asset: "token" | "sol";
+  requestedAt: Date;
+  executableAt: Date;
+  status: WithdrawalStatus;
+  signature: string | null;
+  nonce: number;
+}
+
+export interface PairRec { id: string; coinA: string; coinB: string; bps: number; endsAt: Date; totalRouted: bigint }
+
+export interface LedgerLine { account: string; debit: bigint; credit: bigint; memo?: string }
+export interface LedgerEntryRec {
+  id: string;
+  journalId: string;
+  idempotencyKey: string;
+  lineNo: number;
+  account: string;
+  debit: bigint;
+  credit: bigint;
+  memo: string;
+  createdAt: Date;
+}
+
+export type PayoutStatus = "pending" | "sending" | "paid" | "failed";
+export interface PayoutRec {
+  id: string;
+  idempotencyKey: string;
+  wallet: string;
+  lamports: bigint;
+  status: PayoutStatus;
+  signature: string | null;
+  attempts: number;
+  error: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface AccrualRec { id: string; wallet: string; lamports: bigint; sourceJournalId: string; createdAt: Date }
+export interface CursorRec { id: string; slot: number; lastSignature: string | null }
+export interface NonceRec { nonce: string; wallet: string; message: string; expiresAt: Date; used: boolean }
+
+export interface AdminConfigData {
+  paused: { global: boolean; launches: boolean; payouts: boolean; batches: boolean };
+  superpositionMinWindowSec?: number;
+  superpositionMaxWindowSec?: number;
+  vaultTimelockSec?: number;
+  perWalletCommitCapLamports?: string;
+  launchFeeLamports?: string;
+}
+
+export interface CoinQuery {
+  includeHidden?: boolean;
+  status?: CoinRec["status"][];
+  launchType?: CoinRec["launchType"];
+  tickerNorm?: string;
+  nameNorm?: string;
+  creator?: string;
+  entangled?: boolean;
+}
+
+export type CoinPatch = Partial<Omit<CoinRec, "id">>;

@@ -1,0 +1,27 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: dark; }
+html, body { background: #0A0A0A; color: #EDEDED; }
+body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+::selection { background: #EDEDED; color: #0A0A0A; }
+
+/* subtle grain overlay */
+.grain::before {
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 60; opacity: .05;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+
+@layer components {
+  .glass { @apply rounded-2xl border border-fg/[0.08] bg-ink/70 backdrop-blur-xl; }
+  .btn { @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full px-5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ash-light disabled:opacity-40 disabled:cursor-not-allowed; }
+  .btn-primary { @apply btn bg-fg text-black hover:bg-ash-light; }
+  .btn-ghost { @apply btn border border-fg/15 text-fg hover:bg-graphite; }
+  .input { @apply min-h-[44px] w-full rounded-xl border border-fg/10 bg-black px-4 text-fg placeholder:text-ash focus:border-ash-light focus:outline-none; }
+  .label { @apply mb-1.5 block text-xs uppercase tracking-[0.14em] text-ash; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

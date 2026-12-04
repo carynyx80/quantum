@@ -1,0 +1,99 @@
+"use client";
+import { type Payout, QUBIT_TIERS } from "@qubit/shared";
+import { useWallet } from "@solana/wallet-adapter-react";
+import { useRef, useState } from "react";
+import { useConfig } from "@/components/app/ConfigProvider";
+import { IconAlert } from "@/components/app/Icons";
+import { useSession } from "@/components/app/SessionProvider";
+import { useToast } from "@/components/app/Toast";
+import { Badge, Card, ErrorState, NeedWallet, PageHeader, SectionTitle, Skeleton, Stat, TxLink } from "@/components/app/ui";
+import { api, errorMessage } from "@/lib/api";
+import { uuid } from "@/lib/crypto";
+import { bpsToPct, formatTokens, lamportsToSol, toBigInt } from "@/lib/format";
+import { useAsync } from "@/lib/hooks";
+
+export default function RewardsPage() {
+  const { publicKey } = useWallet();
+  const { session } = useSession();
+  const { config } = useConfig();
+  const wallet = publicKey?.toBase58() ?? session?.wallet ?? null;
+  const { data, error, reload } = useAsync(() => api.rewards(wallet ?? ""), wallet ? `rewards:${wallet}` : null);
+  const [pending, setPending] = useState(false);
+  const [last, setLast] = useState<Payout | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const idem = useRef<string | null>(null);
+  const toast = useToast();
+
+  const claimable = toBigInt(data?.claimableLamports) ?? 0n;
+  const payoutsPaused = config?.paused.payouts || config?.paused.global;
+
+  const claim = async () => {
+    if (pending) return;
+    setErr(null);
+    idem.current ??= uuid(); // stable across retries until success
+    setPending(true);
+    try {
+      const { payout } = await api.rewardsClaim(idem.current);
+      setLast(payout);
+      idem.current = null;
+      toast({ kind: payout.status === "failed" ? "error" : "success", title: payout.status === "paid" ? "Rewards paid" : `Payout ${payout.status}`, body: `${lamportsToSol(payout.lamports)} SOL` });
+      reload();
+    } catch (e) {
+      setErr(errorMessage(e));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <div>
+      <PageHeader title="Rewards" subtitle={config ? `Holders of $QUBIT share ${bpsToPct(config.holderShareBps)} of platform fees.` : "Holders of $QUBIT share platform fees."} />
+      {!wallet ? (
+        <NeedWallet what="see and claim rewards" />
+      ) : error ? (
+        <ErrorState error={error} onRetry={reload} />
+      ) : !data ? (
+        <Skeleton className="h-[200px] w-full rounded-2xl" />
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+          <Card>
+            <SectionTitle right={<Badge variant={data.tier === "none" ? "muted" : "solid"} data-testid="tier">{data.tier}</Badge>}>Your rewards</SectionTitle>
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+              <Stat label="$QUBIT balance" value={formatTokens(data.qubitBalance)} />
+              <Stat label="Accrued" value={`${lamportsToSol(data.accruedLamports)} SOL`} />
+              <Stat label="Claimed" value={`${lamportsToSol(data.claimedLamports)} SOL`} />
+              <Stat label="Claimable" value={`${lamportsToSol(data.claimableLamports)} SOL`} testId="claimable" />
+            </div>
+            {session ? (
+              <button className="btn-primary mt-5" onClick={claim} disabled={pending || claimable <= 0n || !!payoutsPaused} data-testid="claim">
+                {pending ? "Claiming…" : claimable > 0n ? `Claim ${lamportsToSol(claimable)} SOL` : "Nothing to claim"}
+              </button>
+            ) : (
+              <p className="mt-5 text-sm text-ash">Sign in from the wallet menu to claim.</p>
+            )}
+            {payoutsPaused && <p className="mt-2 flex items-center gap-2 text-sm font-semibold"><IconAlert className="h-4 w-4" />Payouts are paused.</p>}
+            {err && <p className="mt-2 flex items-start gap-2 text-sm font-semibold" role="alert"><IconAlert className="mt-0.5 h-4 w-4 shrink-0" />{err}</p>}
+            {last && (
+              <p className="mt-2 text-xs text-ash" data-testid="payout">
+                Payout {lamportsToSol(last.lamports)} SOL · <span className="font-semibold text-fg">{last.status}</span>
+                {last.signature && <> · <TxLink sig={last.signature} simulated={config?.mode !== "live"} /></>}
+                {last.error && <> · {last.error}</>}
+              </p>
+            )}
+          </Card>
+          <Card>
+            <SectionTitle>Tiers</SectionTitle>
+            <ul className="space-y-2 text-sm">
+              {QUBIT_TIERS.map((t) => (
+                <li key={t.tier} className={`flex items-center justify-between rounded-xl p-3 ${data.tier === t.tier ? "border-2 border-fg" : "border border-fg/10"}`}>
+                  <span className="font-medium capitalize">{t.tier}</span>
+                  <span className="font-mono text-xs text-ash">≥ {formatTokens(t.minBalance, 0)} · −{bpsToPct(t.launchDiscountBps)} fee · {t.earlyAccessSec}s early</span>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,30 @@
+/* In-app styles (black + ash only). */
+
+/* Entry: content condenses from a single point (continuity with the cinematic collapse). */
+@keyframes qb-enter {
+  0% { opacity: 0; transform: scale(0.92); filter: blur(10px); clip-path: circle(0% at 50% 40%); }
+  60% { opacity: 1; filter: blur(0); }
+  100% { opacity: 1; transform: scale(1); filter: blur(0); clip-path: circle(150% at 50% 40%); }
+}
+.qb-enter { animation: qb-enter 700ms cubic-bezier(0.2, 0.8, 0.2, 1) both; transform-origin: 50% 40%; }
+
+/* Superposition: soft breathing ring (no color — luminance only). */
+@keyframes qb-superpose {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(237, 237, 237, 0.0); border-color: rgba(237, 237, 237, 0.25); }
+  50% { box-shadow: 0 0 0 4px rgba(237, 237, 237, 0.08); border-color: rgba(237, 237, 237, 0.7); }
+}
+.qb-superpose { animation: qb-superpose 2.4s ease-in-out infinite; }
+
+@keyframes qb-orbit { to { transform: rotate(360deg); } }
+.qb-orbit { animation: qb-orbit 6s linear infinite; }
+
+.qb-scroll-y { overscroll-behavior: contain; }
+
+/* react-easy-crop overrides (keep it monochrome) */
+.reactEasyCrop_Container { background: #0A0A0A !important; }
+.reactEasyCrop_CropArea { border-color: rgba(237, 237, 237, 0.8) !important; color: rgba(10, 10, 10, 0.7) !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .qb-enter { animation: none; }
+  .qb-superpose, .qb-orbit { animation: none; }
+}
