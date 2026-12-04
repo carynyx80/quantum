@@ -37,3 +37,8 @@ export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "";
 /** Official X account */
 export const X_HANDLE = "@agorand_xyz";
 export const X_URL = "https://x.com/agorand_xyz";
+
+/** $qAGORAND contract address (mint). NEXT_PUBLIC_TOKEN_MINT overrides; the API's TOKEN_MINT must match. */
+export const TOKEN_MINT = process.env.NEXT_PUBLIC_TOKEN_MINT || "7wMcgpLcyYYEpSd4SZpUfCrFXrM7Jwo5ovFQVZLupump";
+
+export const PUMP_URL = `https://pump.fun/coin/${TOKEN_MINT}`;

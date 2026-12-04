@@ -1,3 +1,4 @@
+import { BuyBox } from "@/components/marketing/BuyBox";
 import Link from "next/link";
 import { Navbar } from "@/components/marketing/Navbar";
 import { Hero } from "@/components/marketing/Hero";
@@ -27,6 +28,7 @@ export default function HomePage() {
       <Navbar />
       <main id="main">
         <Hero />
+        <BuyBox />
         <MotionRoot>
           <Privacy />
 

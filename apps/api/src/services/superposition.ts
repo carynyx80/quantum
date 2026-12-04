@@ -56,7 +56,7 @@ export async function commit(ctx: Ctx, wallet: string, req: CommitRequest): Prom
     const bal = await qubitBalance(ctx, wallet);
     const tier = bal === null ? null : QUBIT_TIERS.find((t) => t.tier === tierFor(bal));
     if (!tier || now.getTime() >= batch!.windowStart.getTime() + tier.earlyAccessSec * 1000) {
-      throw new HttpError(403, "early_access", "early-access window: $AGORAND holders only");
+      throw new HttpError(403, "early_access", "early-access window: $qAGORAND holders only");
     }
   }
   const mine = (await ctx.store.listCommits(req.coinId)).filter((c) => c.wallet === wallet).reduce((a, c) => a + c.lamports, 0n);

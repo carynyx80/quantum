@@ -14,7 +14,7 @@ export function Privacy() {
     <section
       id="privacy"
       aria-labelledby="privacy-title"
-      className="relative isolate scroll-mt-20 overflow-hidden px-5 py-28 sm:px-8 md:py-40"
+      className="relative isolate scroll-mt-28 overflow-hidden px-5 py-28 sm:px-8 md:py-40"
       data-testid="home-privacy"
     >
       <SimField variant="rings" className="-z-10" />

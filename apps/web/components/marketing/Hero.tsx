@@ -11,7 +11,7 @@ export function Hero() {
         <div aria-hidden className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/70 via-black/20 to-transparent" />
         <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-gradient-to-b from-transparent to-black/80" />
       </div>
-      <div className="mx-auto w-full max-w-6xl px-5 pb-20 pt-28 sm:px-8">
+      <div className="mx-auto w-full max-w-6xl px-5 pb-20 pt-36 sm:px-8">
         <BetaBadge className="mb-8 sm:hidden" />
         <p className="label font-mono">Privacy · Quantum · Solana</p>
         <h1

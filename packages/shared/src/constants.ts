@@ -34,7 +34,7 @@ export const SIDEBAR_ITEMS = [
   { href: "/app/vaults", label: "Vaults" },
   { href: "/app/score", label: "Quantum Score" },
   { href: "/app/rewards", label: "Rewards" },
-  { href: "/app/agorand", label: "$AGORAND" },
+  { href: "/app/agorand", label: "$qAGORAND" },
   { href: "/app/docs", label: "Docs" },
   { href: "/app/admin", label: "Admin", adminOnly: true },
 ] as const;

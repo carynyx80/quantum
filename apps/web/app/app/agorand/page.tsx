@@ -8,7 +8,7 @@ export default function AgorandTokenPage() {
   const { config, error, reload } = useConfig();
   return (
     <div>
-      <PageHeader eyebrow="Platform token" title="$AGORAND" subtitle="The platform token. Holders share fees, get launch discounts and superposition early access." />
+      <PageHeader eyebrow="Platform token" title="$qAGORAND" subtitle="The platform token. Holders share fees, get launch discounts and superposition early access." />
       {error ? (
         <ErrorState error={error} onRetry={reload} />
       ) : !config ? (
@@ -51,7 +51,7 @@ export default function AgorandTokenPage() {
               {QUBIT_TIERS.map((t) => (
                 <div key={t.tier} className="surface p-5">
                   <p className="font-display text-xl font-semibold capitalize">{t.tier}</p>
-                  <p className="mt-1 font-mono text-xs text-ash">≥ {formatTokens(t.minBalance, 0)} $AGORAND</p>
+                  <p className="mt-1 font-mono text-xs text-ash">≥ {formatTokens(t.minBalance, 0)} $qAGORAND</p>
                   <ul className="mt-4 space-y-1.5 text-sm text-ash-light">
                     <li>−{bpsToPct(t.launchDiscountBps)} launch fee</li>
                     <li>{t.earlyAccessSec}s superposition early access</li>

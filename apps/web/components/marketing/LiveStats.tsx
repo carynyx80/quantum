@@ -57,7 +57,7 @@ export function LiveStats() {
     : { text: "Live", dot: "bg-fg animate-pulse" };
 
   return (
-    <section id="stats" aria-labelledby="stats-title" className="relative isolate scroll-mt-20 overflow-hidden px-5 py-28 sm:px-8 md:py-40">
+    <section id="stats" aria-labelledby="stats-title" className="relative isolate scroll-mt-28 overflow-hidden px-5 py-28 sm:px-8 md:py-40">
       <SimField variant="foam" className="-z-10" />
       <div className="mx-auto max-w-6xl">
         <div className="flex flex-wrap items-end justify-between gap-4">

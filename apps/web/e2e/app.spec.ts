@@ -130,11 +130,11 @@ test.describe("shell", () => {
     await expect(page.getByRole("heading", { name: "Docs", level: 1 })).toBeVisible();
   });
 
-  test("$AGORAND token page; legacy /app/qubit redirects", async ({ page, api }) => {
+  test("$qAGORAND token page; legacy /app/qubit redirects", async ({ page, api }) => {
     void api;
     await page.goto("/app/qubit");
     await page.waitForURL(/\/app\/agorand$/);
-    await expect(page.getByRole("heading", { name: "$AGORAND", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "$qAGORAND", level: 1 })).toBeVisible();
     await expect(page.getByTestId("agorand-mint")).toBeVisible();
   });
 });

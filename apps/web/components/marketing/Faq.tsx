@@ -10,7 +10,7 @@ const QA = [
 
 export function Faq() {
   return (
-    <section id="faq" aria-labelledby="faq-title" className="relative isolate scroll-mt-20 px-5 py-28 sm:px-8 md:py-40">
+    <section id="faq" aria-labelledby="faq-title" className="relative isolate scroll-mt-28 px-5 py-28 sm:px-8 md:py-40">
       <div className="mx-auto grid max-w-6xl gap-12 md:grid-cols-[1fr,1.6fr]">
         <div>
           <p className="label font-mono">FAQ</p>

@@ -56,7 +56,7 @@ export default function RewardsPage() {
 
   return (
     <div>
-      <PageHeader eyebrow="Fee share" title="Rewards" subtitle={config ? `Holders of $AGORAND share ${bpsToPct(config.holderShareBps)} of platform fees.` : "Holders of $AGORAND share platform fees."} />
+      <PageHeader eyebrow="Fee share" title="Rewards" subtitle={config ? `Holders of $qAGORAND share ${bpsToPct(config.holderShareBps)} of platform fees.` : "Holders of $qAGORAND share platform fees."} />
       {!wallet ? (
         connected ? (
           <Card><p className="text-sm text-ash">Rewards are private: sign in from the wallet menu to see yours.</p></Card>
@@ -74,7 +74,7 @@ export default function RewardsPage() {
             <Numeral label="Claimable" value={lamportsToSol(data.claimableLamports)} unit="SOL" size="lg" testId="claimable" />
             <div className="qb-hair my-6" />
             <div className="grid grid-cols-3 gap-4">
-              <Stat label="$AGORAND balance" value={formatTokens(data.qubitBalance)} />
+              <Stat label="$qAGORAND balance" value={formatTokens(data.qubitBalance)} />
               <Stat label="Accrued" value={`${lamportsToSol(data.accruedLamports)} SOL`} />
               <Stat label="Claimed" value={`${lamportsToSol(data.claimedLamports)} SOL`} />
             </div>

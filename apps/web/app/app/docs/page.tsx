@@ -137,8 +137,8 @@ const SECTIONS: { id: string; title: string; body: React.ReactNode }[] = [
     title: "Fees",
     body: (
       <p>
-        There&apos;s a fixed launch fee (shown on the Launch page), discounted for $AGORAND tiers, plus a {TRADE_FEE_BPS / 100}% fee on bonding-curve trades.
-        Platform fees are split between $AGORAND holders, buyback, and a reserve (live numbers are on the $AGORAND page). A launch is one payment from you;
+        There&apos;s a fixed launch fee (shown on the Launch page), discounted for $qAGORAND tiers, plus a {TRADE_FEE_BPS / 100}% fee on bonding-curve trades.
+        Platform fees are split between $qAGORAND holders, buyback, and a reserve (live numbers are on the $qAGORAND page). A launch is one payment from you;
         the company wallet pays for the mint, metadata and rent. Network and priority fees are estimated before you sign.
       </p>
     ),

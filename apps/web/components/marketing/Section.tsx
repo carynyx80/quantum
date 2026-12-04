@@ -24,7 +24,7 @@ export function Section({
   reverse?: boolean;
 }) {
   return (
-    <section id={id} aria-labelledby={`${id}-title`} className="relative isolate scroll-mt-20 overflow-hidden px-5 py-28 sm:px-8 md:py-40">
+    <section id={id} aria-labelledby={`${id}-title`} className="relative isolate scroll-mt-28 overflow-hidden px-5 py-28 sm:px-8 md:py-40">
       <SimField variant={sim} className="-z-10 opacity-90" />
       <div className={`mx-auto grid max-w-6xl items-center gap-12 md:grid-cols-2 md:gap-16 ${reverse ? "md:[&>*:first-child]:order-2" : ""}`}>
         <Reveal>

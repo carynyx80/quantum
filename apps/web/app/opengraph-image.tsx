@@ -30,7 +30,7 @@ export default function OpengraphImage() {
         <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
           <Mark />
           <div style={{ fontSize: 32, letterSpacing: 10, fontWeight: 600 }}>AGORAND</div>
-          <div style={{ display: "flex", marginLeft: 16, fontSize: 18, color: "#8A8A8A", border: "1px solid #1C1C1C", borderRadius: 999, padding: "6px 14px", letterSpacing: 3 }}>$AGORAND</div>
+          <div style={{ display: "flex", marginLeft: 16, fontSize: 18, color: "#8A8A8A", border: "1px solid #1C1C1C", borderRadius: 999, padding: "6px 14px", letterSpacing: 3 }}>$qAGORAND</div>
         </div>
         <div style={{ display: "flex", flexDirection: "column" }}>
           <div style={{ fontSize: 88, fontWeight: 700, lineHeight: 0.95, letterSpacing: -4, maxWidth: 1000 }}>THE FIRST PRIVACY QUANTUM LAUNCHPAD</div>

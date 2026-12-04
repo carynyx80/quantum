@@ -137,7 +137,7 @@ export function SuperpositionPanel({ coin, config, onCollapsed }: { coin: Coin; 
             <Stat label="Per-wallet cap" value={cap > 0n ? `${lamportsToSol(cap)} SOL` : "—"} />
           </div>
           {earlyUntil && now > 0 && now < earlyUntil && (
-            <p className="mt-3 rounded-xl bg-fg/[0.03] p-2 text-xs text-ash">$AGORAND holder early access active for {formatDuration(earlyUntil - now)}.</p>
+            <p className="mt-3 rounded-xl bg-fg/[0.03] p-2 text-xs text-ash">$qAGORAND holder early access active for {formatDuration(earlyUntil - now)}.</p>
           )}
           {session ? (
             <form onSubmit={submit} className="mt-4 space-y-2" data-testid="commit-form">
