@@ -87,7 +87,14 @@ export async function runRecon(ctx: Ctx, opts: { retries?: number; retryDelayMs?
           r.walletLamports = wallet.toString();
           r.ledgerLamports = ledger.toString();
           r.driftLamports = drift.toString();
-          if (drift > ctx.config.reconToleranceLamports) problems.push(`SOL drift ${drift} lamports (wallet ${wallet}, ledger ${ledger}) exceeds tolerance ${ctx.config.reconToleranceLamports}`);
+          if (drift > ctx.config.reconToleranceLamports) {
+            problems.push(`SOL drift ${drift} lamports (wallet ${wallet}, ledger ${ledger}) exceeds tolerance ${ctx.config.reconToleranceLamports}`);
+            // diagnostics (amounts + account names only; no wallets of users)
+            const byPrefix: Record<string, string> = {};
+            for (const p of CUSTODY_PREFIXES) byPrefix[p] = (await ctx.store.accountBalance(p)).toString();
+            const opening = (await ctx.store.listLedger({ journalId: "recon:opening" })).map((e) => ({ account: e.account, debit: String(e.debit), credit: String(e.credit), at: e.createdAt }));
+            ctx.log.warn({ publicSol: publicSol.toString(), shielded: Object.fromEntries([...shielded].map(([k, v]) => [k, v.toString()])), ledgerByPrefix: byPrefix, opening }, "recon drift breakdown");
+          }
 
           const tokens: NonNullable<typeof r.tokens> = [];
           const coins = await ctx.store.listCoins({ includeHidden: true, status: ["live", "migrating"] });
