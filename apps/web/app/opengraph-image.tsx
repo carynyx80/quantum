@@ -33,8 +33,8 @@ export default function OpengraphImage() {
           <div style={{ display: "flex", marginLeft: 16, fontSize: 18, color: "#8A8A8A", border: "1px solid #1C1C1C", borderRadius: 999, padding: "6px 14px", letterSpacing: 3 }}>$AGORAND</div>
         </div>
         <div style={{ display: "flex", flexDirection: "column" }}>
-          <div style={{ fontSize: 88, fontWeight: 700, lineHeight: 0.95, letterSpacing: -4, maxWidth: 1000 }}>THE FIRST PRIVACY QUANTUM LAUNCHPAD.</div>
-          <div style={{ fontSize: 30, color: "#BDBDBD", marginTop: 28 }}>Powered by Helius Privacy Rings. On Solana.</div>
+          <div style={{ fontSize: 88, fontWeight: 700, lineHeight: 0.95, letterSpacing: -4, maxWidth: 1000 }}>THE FIRST PRIVACY QUANTUM LAUNCHPAD</div>
+          <div style={{ fontSize: 40, color: "#BDBDBD", marginTop: 24, fontWeight: 700, letterSpacing: -1 }}>POWERED BY HELIUS PRIVACY RINGS.</div>
         </div>
       </div>
     ),

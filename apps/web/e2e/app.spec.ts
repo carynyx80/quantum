@@ -58,7 +58,7 @@ test.describe("marketing entry", () => {
   test("homepage shows the headline", async ({ page, api }) => {
     void api;
     await page.goto("/");
-    await expect(page.getByRole("heading", { level: 1, name: "THE FIRST PRIVACY QUANTUM LAUNCHPAD." })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "THE FIRST PRIVACY QUANTUM LAUNCHPAD POWERED BY HELIUS PRIVACY RINGS." })).toBeVisible();
   });
 
   test("/enter with the cinematic flag lands on /app", async ({ page, api }) => {

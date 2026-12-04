@@ -18,10 +18,13 @@ export function Hero() {
           id="hero-title"
           className="mt-4 text-balance break-words font-display text-[clamp(1.75rem,9vw,7.5rem)] font-semibold leading-[0.9] tracking-tightest text-fg"
         >
-          THE FIRST PRIVACY QUANTUM LAUNCHPAD.
+          THE FIRST PRIVACY QUANTUM LAUNCHPAD{" "}
+          <span className="mt-5 block text-[clamp(1.05rem,3.4vw,2.6rem)] leading-[1.05] tracking-tight text-ash-light">
+            POWERED BY HELIUS PRIVACY RINGS.
+          </span>
         </h1>
-        <p className="mt-8 max-w-xl text-lg leading-relaxed text-ash-light sm:text-2xl">
-          Powered by Helius Privacy Rings. On Solana.
+        <p className="mt-8 max-w-xl text-lg leading-relaxed text-ash sm:text-xl">
+          Private launches, trades and payouts. On Solana.
         </p>
         <div className="mt-10 flex flex-wrap items-center gap-3">
           <Link href="/enter" className="btn-primary min-h-[60px] cursor-pointer px-10 text-lg">

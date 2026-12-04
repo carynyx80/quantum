@@ -1,0 +1,49 @@
+<html><head>
+<link href="https://fonts.googleapis.com/css2?family=Michroma&family=Martian+Mono:wght@400;500&family=Instrument+Sans:wght@400;500&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;width:1500px;height:500px;background:#050505;overflow:hidden}
+  canvas{position:absolute;inset:0}
+  .veil{position:absolute;inset:0;background:
+    radial-gradient(ellipse 60% 90% at 62% 50%, rgba(5,5,5,.0) 0%, rgba(5,5,5,.55) 70%, rgba(5,5,5,.9) 100%),
+    linear-gradient(90deg, rgba(5,5,5,.85) 0%, rgba(5,5,5,.2) 35%, rgba(5,5,5,0) 60%)}
+  .wrap{position:absolute;left:470px;top:0;bottom:0;display:flex;flex-direction:column;justify-content:center;color:#ECECEC}
+  .brand{display:flex;align-items:center;gap:22px}
+  .mark{width:92px;height:92px}
+  .name{font-family:Michroma;font-size:46px;letter-spacing:.16em}
+  .tag{font-family:"Martian Mono";font-size:13px;letter-spacing:.28em;color:#8a8a8a;margin-top:30px;text-transform:uppercase}
+  .h1{font-family:Michroma;font-size:34px;line-height:1.18;letter-spacing:.02em;margin-top:12px;max-width:900px}
+  .h2{font-family:Michroma;font-size:19px;letter-spacing:.06em;color:#a9a9a9;margin-top:16px}
+</style></head><body>
+<canvas id="c" width="3000" height="1000" style="width:1500px;height:500px"></canvas>
+<div class="veil"></div>
+<div class="wrap">
+  <div class="brand">__LOGO__<div class="name">AGORAND</div></div>
+  <div class="tag">Privacy · Quantum · Solana</div>
+  <div class="h1">THE FIRST PRIVACY QUANTUM LAUNCHPAD</div>
+  <div class="h2">POWERED BY HELIUS PRIVACY RINGS</div>
+</div>
+<script>
+  const c=document.getElementById("c"),x=c.getContext("2d");x.scale(2,2);
+  let s=7;const r=()=>(s=(s*16807)%2147483647)/2147483647;
+  // privacy rings: tilted ellipses around a focus on the right
+  const fx=1180,fy=250;
+  for(let i=0;i<9;i++){x.save();x.translate(fx,fy);x.rotate(-0.25+i*0.05);
+    x.beginPath();x.ellipse(0,0,140+i*58,34+i*15,0,0,Math.PI*2);
+    x.strokeStyle=`rgba(236,236,236,${0.16-i*0.013})`;x.lineWidth=i===2?1.6:1;x.stroke();x.restore();}
+  // particles in superposition: dense near the focus, sparse elsewhere, some with ghost copies
+  for(let i=0;i<1700;i++){
+    const a=r()*Math.PI*2,d=Math.pow(r(),0.6)*720;
+    const px=fx+Math.cos(a)*d*1.25,py=fy+Math.sin(a)*d*0.42+(r()-0.5)*120;
+    const z=r(),rad=0.4+z*1.6,al=0.12+z*0.6*(1-d/800);
+    x.fillStyle=`rgba(240,240,240,${Math.max(al,0.05)})`;x.beginPath();x.arc(px,py,rad,0,7);x.fill();
+    if(r()<0.06){x.fillStyle="rgba(240,240,240,0.10)";x.beginPath();x.arc(px+14,py-4,rad,0,7);x.fill();
+      x.strokeStyle="rgba(240,240,240,0.07)";x.beginPath();x.moveTo(px,py);x.lineTo(px+14,py-4);x.stroke();}
+  }
+  // a few bright collapsed particles with glow
+  for(let i=0;i<14;i++){const a=r()*7,d=60+r()*420,px=fx+Math.cos(a)*d*1.2,py=fy+Math.sin(a)*d*0.38;
+    const g=x.createRadialGradient(px,py,0,px,py,16);g.addColorStop(0,"rgba(255,255,255,.55)");g.addColorStop(1,"rgba(255,255,255,0)");
+    x.fillStyle=g;x.beginPath();x.arc(px,py,16,0,7);x.fill();x.fillStyle="#f5f5f5";x.beginPath();x.arc(px,py,2.2,0,7);x.fill();}
+  // the core
+  const g=x.createRadialGradient(fx,fy,0,fx,fy,120);g.addColorStop(0,"rgba(255,255,255,.28)");g.addColorStop(1,"rgba(255,255,255,0)");
+  x.fillStyle=g;x.beginPath();x.arc(fx,fy,120,0,7);x.fill();
+</script></body></html>
