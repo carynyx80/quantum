@@ -28,6 +28,8 @@ export interface BuildOpts {
   balances?: QubitBalances;
   logger?: boolean | { stream?: NodeJS.WritableStream; level?: string };
   rateLimitMax?: number;
+  /** TxSender poll interval (tests use a few ms) */
+  txPollMs?: number;
 }
 
 export async function buildApp(o: BuildOpts): Promise<{ app: FastifyInstance; ctx: Ctx }> {
@@ -38,7 +40,8 @@ export async function buildApp(o: BuildOpts): Promise<{ app: FastifyInstance; ct
   });
   const rpc = new Rpc(o.config.rpcUrls);
   let ctx!: Ctx;
-  const txSender = new TxSender(() => ctx);
+  const txSender = new TxSender(() => ctx, { pollMs: o.txPollMs });
+  const inflight = new Set<Promise<unknown>>();
   ctx = {
     config: o.config,
     store: o.store,
@@ -51,6 +54,18 @@ export async function buildApp(o: BuildOpts): Promise<{ app: FastifyInstance; ct
     recon: { healthy: null, lastRunAt: null, mode: o.config.mode, walletLamports: null, ledgerLamports: null, driftLamports: null, message: "not run yet", alerts: [] },
     txSender,
     queueKind: o.queueKind ?? "none",
+    track(p) {
+      const q = p.catch(() => undefined).finally(() => inflight.delete(q));
+      inflight.add(q);
+    },
+    async idle() {
+      while (inflight.size) await Promise.all([...inflight]);
+    },
+    alert(message, extra) {
+      ctx.recon.alerts.unshift({ at: new Date().toISOString(), message });
+      ctx.recon.alerts.splice(100);
+      app.log.error({ ...extra, alert: message }, "ADMIN ALERT");
+    },
   };
 
   await app.register(cors, { origin: o.config.webOrigins, credentials: true, methods: ["GET", "POST", "PATCH", "OPTIONS"] });

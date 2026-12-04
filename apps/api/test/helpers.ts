@@ -17,11 +17,11 @@ export interface TestApp {
 }
 
 export async function makeApp(env: Record<string, string> = {}, opts: Partial<BuildOpts> = {}): Promise<TestApp> {
-  const config = loadConfig({ NODE_ENV: "test", ADMIN_WALLETS: env.ADMIN_WALLETS ?? "", ...env });
+  const config = loadConfig({ NODE_ENV: "test", ADMIN_WALLETS: env.ADMIN_WALLETS ?? "", ALLOW_MEMORY_STORE_LIVE: "1", ...env });
   const store = new MemoryStore();
   const clock = { ms: Date.UTC(2026, 11, 4, 12, 0, 0), advance(sec: number) { this.ms += sec * 1000; } };
   const { app, ctx } = await buildApp({
-    config, store, logger: false, now: () => new Date(clock.ms), rateLimitMax: 100_000,
+    config, store, logger: false, now: () => new Date(clock.ms), rateLimitMax: 100_000, txPollMs: 1,
     fetch: (async () => { throw new Error("network disabled in tests"); }) as typeof fetch,
     ...opts,
   });

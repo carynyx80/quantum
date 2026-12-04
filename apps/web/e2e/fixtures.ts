@@ -3,6 +3,8 @@ import type {
   Coin,
   CreateLaunchRequest,
   CreateLaunchResponse,
+  Intent,
+  IntentResponse,
   LaunchStep,
   PlatformConfig,
   QuantumScoreBreakdown,
@@ -11,10 +13,12 @@ import type {
   SessionUser,
   SuperpositionBatch,
   Trade,
-  TxResponse,
   WsEvent,
 } from "@qubit/shared";
+import { ComputeBudgetProgram, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
 import bs58 from "bs58";
+// Runtime import from source (the dist ESM uses `export * as`, which the test transpiler rejects).
+import { MEMO_PROGRAM_ID, memoForIntent } from "../../../packages/shared/src/intents";
 
 export const API = "http://localhost:4999";
 export const APP_ORIGIN = "http://localhost:3200";
@@ -22,6 +26,12 @@ export const APP_ORIGIN = "http://localhost:3200";
 // Deterministic test wallet: 32 bytes of 7.
 export const WALLET_BYTES = Array.from({ length: 32 }, () => 7);
 export const WALLET = bs58.encode(Uint8Array.from(WALLET_BYTES));
+/** Company wallet used by the live-mode fixtures (32 bytes of 3). */
+export const COMPANY_WALLET = bs58.encode(Uint8Array.from(Array.from({ length: 32 }, () => 3)));
+/** Signature the fake wallet returns from signAndSendTransaction (64 bytes of 9). */
+export const FAKE_SEND_SIG = bs58.encode(new Uint8Array(64).fill(9));
+/** Dummy recent blockhash (32 zero bytes) — the tx is never broadcast. */
+const DUMMY_BLOCKHASH = "11111111111111111111111111111111";
 
 const PNG_1x1 = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mN8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==",
@@ -90,6 +100,7 @@ export const CONFIG: PlatformConfig = {
 };
 
 export interface MockState {
+  config: PlatformConfig;
   session: SessionUser | null;
   coins: Coin[];
   batches: Record<string, SuperpositionBatch>;
@@ -99,6 +110,36 @@ export interface MockState {
   holdings: { wallet: string; coinId: string; amount: string }[];
   ws: WebSocketRoute[];
   requests: { method: string; path: string; body: unknown }[];
+  intents: Record<string, { intent: Intent; polls: number }>;
+  balanceLamports: number;
+}
+
+/** Live-mode config: real (mocked) payments to the company wallet. */
+export const LIVE_CONFIG: PlatformConfig = { ...CONFIG, mode: "live", companyWallet: COMPANY_WALLET };
+
+/**
+ * A real serialized legacy Transaction, shaped like the API's payment tx: priority fee + SOL transfer to the
+ * company wallet + memo `qubit:v1:<intentId>`. Unsigned; dummy blockhash.
+ */
+export function buildPaymentTx(intentId: string, lamports: bigint, payer = WALLET): string {
+  const tx = new Transaction({ feePayer: new PublicKey(payer), recentBlockhash: DUMMY_BLOCKHASH });
+  tx.add(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50_000 }));
+  tx.add(SystemProgram.transfer({ fromPubkey: new PublicKey(payer), toPubkey: new PublicKey(COMPANY_WALLET), lamports }));
+  tx.add(new TransactionInstruction({ programId: new PublicKey(MEMO_PROGRAM_ID), keys: [], data: Buffer.from(memoForIntent(intentId), "utf8") }));
+  return tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64");
+}
+
+function makeIntent(over: Partial<Intent> & Pick<Intent, "id" | "kind" | "wallet" | "coinId" | "payAmount">): Intent {
+  return {
+    payAsset: "sol",
+    minOut: null,
+    status: "awaiting_payment",
+    paymentSignature: null,
+    settlementSignatures: [],
+    expiresAt: iso(120_000),
+    error: null,
+    ...over,
+  };
 }
 
 export function defaultState(): MockState {
@@ -118,6 +159,7 @@ export function defaultState(): MockState {
   });
   const live = makeCoin({ id: "live1", name: "Photon", ticker: "PHOT", mint: "So11111111111111111111111111111111111111112", priceSol: "0.0000000281", marketCapSol: "28.1", volume24hSol: "12.5", holders: 42, curveProgressBps: 1234 });
   return {
+    config: CONFIG,
     session: null,
     coins: [sp, live],
     batches: {
@@ -139,6 +181,8 @@ export function defaultState(): MockState {
     holdings: [],
     ws: [],
     requests: [],
+    intents: {},
+    balanceLamports: 5_000_000_000,
   };
 }
 
@@ -153,7 +197,7 @@ function json(route: Route, body: unknown, status = 200) {
   return route.fulfill({ status, headers: { ...cors, "content-type": "application/json" }, body: JSON.stringify(body) });
 }
 
-function rpc(route: Route) {
+function rpc(route: Route, state: MockState) {
   const req = route.request().postDataJSON() as { id: number | string; method: string } | { id: number | string; method: string }[];
   const one = (r: { id: number | string; method: string }) => {
     const ctx = { context: { slot: 1, apiVersion: "2.0.0" } };
@@ -161,9 +205,11 @@ function rpc(route: Route) {
       case "getMinimumBalanceForRentExemption":
         return { jsonrpc: "2.0", id: r.id, result: 2_039_280 };
       case "getBalance":
-        return { jsonrpc: "2.0", id: r.id, result: { ...ctx, value: 5_000_000_000 } };
+        return { jsonrpc: "2.0", id: r.id, result: { ...ctx, value: state.balanceLamports } };
       case "getLatestBlockhash":
-        return { jsonrpc: "2.0", id: r.id, result: { ...ctx, value: { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 100 } } };
+        return { jsonrpc: "2.0", id: r.id, result: { ...ctx, value: { blockhash: DUMMY_BLOCKHASH, lastValidBlockHeight: 100 } } };
+      case "getSignatureStatuses":
+        return { jsonrpc: "2.0", id: r.id, result: { ...ctx, value: [{ slot: 1, confirmations: null, err: null, confirmationStatus: "finalized" }] } };
       default:
         return { jsonrpc: "2.0", id: r.id, result: null };
     }
@@ -189,10 +235,10 @@ export async function mockApi(page: Page, state: MockState) {
     }
     state.requests.push({ method, path, body });
 
-    if (path === "/rpc") return rpc(route);
+    if (path === "/rpc") return rpc(route, state);
     if (path.startsWith("/img/")) return route.fulfill({ status: 200, headers: { ...cors, "content-type": "image/png" }, body: PNG_1x1 });
     if (path === "/health") return json(route, { ok: true });
-    if (path === "/v1/config") return json(route, CONFIG);
+    if (path === "/v1/config") return json(route, state.config);
     if (path === "/v1/stats") return json(route, { launches: null, sniperBuysBlocked: null, fundsSealedLamports: null, source: "down" });
     if (path === "/v1/auth/me") return json(route, state.session ?? null);
     if (path === "/v1/auth/nonce") return json(route, { nonce: "n1", message: `QUBIT wants you to sign in with your Solana account:\n${(body as { wallet: string }).wallet}\n\nNonce: n1` });
@@ -265,8 +311,18 @@ export async function mockApi(page: Page, state: MockState) {
       if (!state.session) return json(route, { error: "unauthorized", code: "unauthorized" }, 401);
       const r = body as CreateLaunchRequest;
       state.launches += 1;
-      const coin = makeCoin({ id: "new1", name: r.name, ticker: r.ticker, launchType: r.launchType, status: r.launchType === "superposition" ? "superposition" : "live" });
-      if (!state.coins.some((c) => c.id === coin.id)) state.coins.push(coin);
+      const finalStatus = r.launchType === "superposition" ? "superposition" : "live";
+      const live = state.config.mode === "live";
+      const existing = state.coins.find((c) => c.id === "new1");
+      const coin = existing ?? makeCoin({ id: "new1", name: r.name, ticker: r.ticker, launchType: r.launchType, status: live ? "pending" : finalStatus });
+      if (!existing) state.coins.push(coin);
+      if (live) {
+        // custodial: one payment tx (launch fee + dev buy) to the company wallet; the rest happens after confirm
+        const steps: LaunchStep[] = (["upload", "create_mint", "init_curve", "init_vault", "dev_buy", "finalize"] as const).map((id) => ({ id, status: id === "upload" ? "done" : "idle", signature: null, error: null }));
+        const pay = BigInt(state.config.launchFeeLamports) + BigInt(r.devBuyLamports);
+        const resp: CreateLaunchResponse = { launchId: "launch_new1", coin, steps, unsignedTxs: [buildPaymentTx("launch_new1", pay)] };
+        return json(route, resp);
+      }
       const steps: LaunchStep[] = (["upload", "create_mint", "init_curve", "init_vault", "dev_buy", "finalize"] as const).map((id, i) => ({
         id,
         status: "done",
@@ -276,15 +332,36 @@ export async function mockApi(page: Page, state: MockState) {
       const resp: CreateLaunchResponse = { launchId: `launch_${coin.id}`, coin, steps, unsignedTxs: [] };
       return json(route, resp);
     }
+    const launchConfirmM = path.match(/^\/v1\/launches\/([^/]+)\/confirm$/);
+    if (launchConfirmM) {
+      const b = body as { step: string; signature: string };
+      const coin = state.coins.find((c) => c.id === "new1");
+      // the company wallet "finishes" the coin asynchronously
+      setTimeout(() => {
+        if (coin) coin.status = coin.launchType === "superposition" ? "superposition" : "live";
+      }, 1500);
+      const steps: LaunchStep[] = (["upload", "create_mint", "init_curve", "init_vault", "dev_buy", "finalize"] as const).map((id) => ({
+        id,
+        status: id === "upload" || id === "finalize" ? "done" : "running",
+        signature: id === "finalize" ? b.signature : null,
+        error: null,
+      }));
+      return json(route, { launchId: launchConfirmM[1], steps });
+    }
     if (path === "/v1/superposition/commit") {
       if (!state.session) return json(route, { error: "unauthorized", code: "unauthorized" }, 401);
       const b = body as { coinId: string; lamports: string };
       const batch = state.batches[b.coinId]!;
       batch.totalCommittedLamports = (BigInt(batch.totalCommittedLamports) + BigInt(b.lamports)).toString();
       batch.commitCount += 1;
-      const c = { id: `c${state.commits.length}`, coinId: b.coinId, wallet: state.session.wallet, lamports: b.lamports, filledTokens: null, signature: null, createdAt: iso(0) };
+      const c = { id: `c${state.commits.length}`, coinId: b.coinId, wallet: state.session.wallet, lamports: b.lamports, filledTokens: null, signature: "SIMCOMMIT" + "c".repeat(40), createdAt: iso(0) };
       state.commits.push(c);
-      return json(route, c);
+      // paper: intent already settled, no unsignedTx
+      const resp: IntentResponse = {
+        intent: makeIntent({ id: `int_commit_${c.id}`, kind: "commit", wallet: c.wallet, coinId: b.coinId, payAmount: b.lamports, status: "settled", paymentSignature: c.signature, settlementSignatures: [] }),
+        simulated: true,
+      };
+      return json(route, resp);
     }
     if (path === "/v1/trade/quote") {
       const b = body as QuoteRequest;
@@ -301,8 +378,36 @@ export async function mockApi(page: Page, state: MockState) {
     }
     if (path === "/v1/trade") {
       if (!state.session) return json(route, { error: "unauthorized", code: "unauthorized" }, 401);
-      const resp: TxResponse = { signature: "SIMTRADE" + "z".repeat(40), simulated: true };
+      const b = body as { coinId: string; side: "buy" | "sell"; amount: string; idempotencyKey: string };
+      const base = { kind: b.side, wallet: state.session.wallet, coinId: b.coinId, payAmount: b.amount, payAsset: b.side === "buy" ? ("sol" as const) : ("token" as const), minOut: "1" };
+      if (state.config.mode !== "live") {
+        const resp: IntentResponse = {
+          intent: makeIntent({ ...base, id: `int_${b.idempotencyKey}`, status: "settled", paymentSignature: null, settlementSignatures: ["SIMTRADE" + "z".repeat(40)] }),
+          simulated: true,
+        };
+        return json(route, resp);
+      }
+      const id = `int_${b.idempotencyKey.slice(0, 8)}`;
+      const existing = state.intents[id];
+      const intent = existing?.intent ?? makeIntent({ ...base, id });
+      state.intents[id] = existing ?? { intent, polls: 0 };
+      const resp: IntentResponse = { intent, unsignedTx: buildPaymentTx(id, BigInt(b.amount)), simulated: false };
       return json(route, resp);
+    }
+    const intentM = path.match(/^\/v1\/intents\/([^/]+)(\/confirm)?$/);
+    if (intentM) {
+      const rec = state.intents[intentM[1]!];
+      if (!rec) return json(route, { error: "intent not found", code: "not_found" }, 404);
+      if (intentM[2]) {
+        const sig = (body as { signature?: string }).signature ?? null;
+        rec.intent = { ...rec.intent, status: "verifying", paymentSignature: sig };
+        return json(route, rec.intent);
+      }
+      rec.polls += 1;
+      if (rec.intent.status === "verifying" && rec.polls >= 2) {
+        rec.intent = { ...rec.intent, status: "settled", settlementSignatures: ["SETTLE" + "s".repeat(60)] };
+      }
+      return json(route, rec.intent);
     }
     if (path === "/v1/entangled") return json(route, []);
     if (path.startsWith("/v1/profiles/")) {
@@ -384,7 +489,11 @@ export async function injectWallet(page: Page) {
           "solana:signAndSendTransaction": {
             version: "1.0.0",
             supportedTransactionVersions: ["legacy", 0],
-            signAndSendTransaction: async (...inputs: unknown[]) => inputs.map(() => ({ signature: new Uint8Array(64).fill(9) })),
+            signAndSendTransaction: async (...inputs: { transaction: Uint8Array }[]) => {
+              const w = window as unknown as { __qubitSent?: string[] };
+              for (const i of inputs) (w.__qubitSent ??= []).push(btoa(String.fromCharCode(...i.transaction)));
+              return inputs.map(() => ({ signature: new Uint8Array(64).fill(9) }));
+            },
           },
         },
       };

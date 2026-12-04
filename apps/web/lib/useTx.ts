@@ -8,8 +8,9 @@ export interface TxOutcome { signature: string | null; simulated: boolean }
 export interface TxLike { unsignedTx?: string; signature?: string | null; simulated?: boolean }
 
 /**
- * Completes an API action: live -> sign the returned unsignedTx with the wallet, send with priority fee, confirm.
- * Paper -> already executed server-side; signature (if any) is simulated.
+ * Legacy helper for non-intent actions (vault execute): if the API returns an unsignedTx, sign + send it;
+ * otherwise the action was executed server-side by the company wallet (or simulated in paper mode).
+ * Value-moving user actions (trade / commit) use useIntentFlow instead.
  */
 export function useTxRunner(): (resp: TxLike, paper: boolean) => Promise<TxOutcome> {
   const wallet = useWallet();

@@ -1,9 +1,12 @@
-import type { CloneStatus, CoinStatus, LaunchStep, LaunchType, QuantumScoreBreakdown, Socials, WithdrawalStatus } from "@qubit/shared";
+import type { CloneStatus, CoinStatus, IntentKind, IntentStatus, LaunchStep, LaunchType, QuantumScoreBreakdown, Socials, WithdrawalStatus } from "@qubit/shared";
 
 export interface CoinRec {
   id: string;
   mint: string | null;
-  /** paper-mode superposition: generated mint kept server-side until collapse */
+  /**
+   * Mint kept server-side until the coin goes live. Paper: generated pubkey. Live: the deterministic
+   * createAccountWithSeed address (company wallet + secret seed), created on-chain only at go-live / collapse.
+   */
   hiddenMint: string | null;
   name: string;
   ticker: string;
@@ -46,6 +49,8 @@ export interface LaunchRec {
   creator: string;
   steps: LaunchStep[];
   unsignedTxs: string[];
+  /** live: the launch-fee payment intent */
+  intentId: string | null;
   createdAt: Date;
 }
 
@@ -77,7 +82,7 @@ export interface CommitRec {
   createdAt: Date;
 }
 
-export type TradeSource = "paper" | "indexed" | "superposition" | "entangled" | "dev_buy";
+export type TradeSource = "paper" | "indexed" | "live" | "superposition" | "entangled" | "dev_buy";
 export interface TradeRec {
   signature: string;
   coinId: string;
@@ -137,11 +142,20 @@ export interface LedgerEntryRec {
 }
 
 export type PayoutStatus = "pending" | "sending" | "paid" | "failed";
+export type PayoutKind = "reward" | "buy_fill" | "sell_proceeds" | "refund" | "superposition_fill" | "vault_withdrawal";
+/** An outbound transfer from the company wallet, sent by the single-flight TxSender. */
 export interface PayoutRec {
   id: string;
   idempotencyKey: string;
   wallet: string;
-  lamports: bigint;
+  kind: PayoutKind;
+  asset: "sol" | "token";
+  /** token mint (asset = token) */
+  mint: string | null;
+  /** lamports (sol) or token base units (token) */
+  amount: bigint;
+  /** "intent:<id>" | "withdrawal:<id>" | null — receives the settlement signature when paid */
+  ref: string | null;
   status: PayoutStatus;
   signature: string | null;
   attempts: number;
@@ -174,3 +188,35 @@ export interface CoinQuery {
 }
 
 export type CoinPatch = Partial<Omit<CoinRec, "id">>;
+
+export interface IntentMeta {
+  side?: "buy" | "sell";
+  launchId?: string;
+  devBuyLamports?: string;
+  launchFeeLamports?: string;
+  mint?: string;
+  paymentSlot?: number;
+  paymentBlockTime?: number | null;
+  late?: boolean;
+}
+
+export interface IntentRec {
+  id: string;
+  idempotencyKey: string;
+  kind: IntentKind;
+  wallet: string;
+  coinId: string;
+  payAmount: bigint;
+  payAsset: "sol" | "token";
+  minOut: bigint | null;
+  status: IntentStatus;
+  /** UNIQUE across all intents: one payment can settle at most one intent */
+  paymentSignature: string | null;
+  settlementSignatures: string[];
+  expiresAt: Date;
+  error: string | null;
+  meta: IntentMeta;
+  createdAt: Date;
+  updatedAt: Date;
+}
+export type IntentPatch = Partial<Pick<IntentRec, "paymentSignature" | "settlementSignatures" | "error" | "meta">>;

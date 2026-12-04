@@ -14,24 +14,28 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, errorMessage, isAbort, type UploadResponse } from "@/lib/api";
 import { downloadJson, keyfileName, randomBytes, sha256Hex, uuid, type VaultKeyfile } from "@/lib/crypto";
-import { formatMinutes, lamportsToSol, solToLamports } from "@/lib/format";
+import { formatMinutes, lamportsToSol, shortAddr, solToLamports } from "@/lib/format";
 import { storage, useDebounced } from "@/lib/hooks";
-import { EST_BASE_FEE_LAMPORTS, estPriorityFeeLamports, signSendConfirm } from "@/lib/tx";
+import { EST_BASE_FEE_LAMPORTS, estPriorityFeeLamports, signAndSend, waitForConfirmation } from "@/lib/tx";
+import { useWsEvents } from "@/lib/ws";
 import { CoinImage } from "../CoinCard";
 import { useConfig } from "../ConfigProvider";
+import { CompanyWalletLink, CustodialNotice } from "../Custodial";
 import { IconAlert, IconCheck, IconDownload, IconEntangled, IconUpload } from "../Icons";
 import { useSession } from "../SessionProvider";
 import { useWalletModal } from "../WalletProviders";
-import { Badge, Card, CloneBadge, ErrorState, ScoreBadge, SectionTitle } from "../ui";
+import { AccountLink, Badge, Card, CloneBadge, ErrorState, ScoreBadge, SectionTitle } from "../ui";
 import { ImageCropper } from "./ImageCropper";
-import { LaunchStepper, STEP_ORDER } from "./LaunchStepper";
+import { LIVE_STEP_LABEL, LIVE_STEP_ORDER, LaunchStepper, STEP_ORDER } from "./LaunchStepper";
 
 const DRAFT_KEY = "qubit.launch.draft.v1";
-const CHAIN_TX_COUNT = 5;
-// Approximate account sizes created by a launch (mint, 2 token accounts, metadata, curve, vault).
-const RENT_ACCOUNT_SIZES = [82, 165, 165, 679, 256, 256];
+/** Custodial live mode: the user signs exactly one payment tx; mint/metadata/rent are paid by the company wallet. */
+const CHAIN_TX_COUNT = 1;
+/** Mainnet safety buffer on top of launch fee + dev buy (network + priority fees, headroom). */
+const FEE_BUFFER_LAMPORTS = 10_000_000n;
+const COIN_SETUP_TIMEOUT_MS = 5 * 60_000;
 
-interface Draft { idempotencyKey: string; wotsSeedHex: string; spSeedHex: string }
+interface Draft { idempotencyKey: string; wotsSeedHex: string; spSeedHex: string; /** live: payment already sent for this launch (never pay twice) */ paySig?: string }
 
 function loadDraft(): Draft {
   const raw = storage.get(DRAFT_KEY, true);
@@ -59,7 +63,8 @@ const isHttpsUrl = (s: string) => {
   }
 };
 
-const initialSteps = (): LaunchStep[] => STEP_ORDER.map((id) => ({ id, status: "idle", signature: null, error: null }));
+const initialSteps = (order: LaunchStepId[] = STEP_ORDER): LaunchStep[] => order.map((id) => ({ id, status: "idle", signature: null, error: null }));
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export function LaunchForm() {
   const { config, error: configError, reload: reloadConfig } = useConfig();
@@ -91,13 +96,17 @@ export function LaunchForm() {
   const [keyDownloaded, setKeyDownloaded] = useState(false);
 
   const [clone, setClone] = useState<{ loading: boolean; data: CloneCheckResult | null; error: string | null }>({ loading: false, data: null, error: null });
-  const [rent, setRent] = useState<bigint | null>(null);
   const [balance, setBalance] = useState<bigint | null>(null);
+  const [balanceErr, setBalanceErr] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [setupNote, setSetupNote] = useState<string | null>(null);
 
   const [steps, setSteps] = useState<LaunchStep[]>(initialSteps);
   const [phase, setPhase] = useState<"form" | "running" | "done" | "failed">("form");
   const [submitErr, setSubmitErr] = useState<string | null>(null);
   const uploaded = useRef<UploadResponse | null>(null);
+  const runLock = useRef(false);
+  const watchCoin = useRef<{ id: string; coin: Coin | null } | null>(null);
   const [result, setResult] = useState<CreateLaunchResponse | null>(null);
 
   const live = config?.mode === "live";
@@ -145,16 +154,12 @@ export function LaunchForm() {
     return () => ctrl.abort();
   }, [eq, entangleOn]);
 
-  // ---- rent + balance ----
-  useEffect(() => {
-    let alive = true;
-    Promise.all(RENT_ACCOUNT_SIZES.map((s) => connection.getMinimumBalanceForRentExemption(s)))
-      .then((xs) => alive && setRent(xs.reduce((a, v) => a + BigInt(v), 0n)))
-      .catch(() => alive && setRent(null));
-    return () => {
-      alive = false;
-    };
-  }, [connection]);
+  // live: the company wallet sets the coin up asynchronously after payment; follow it over WS (polling as fallback)
+  useWsEvents((e) => {
+    if (e.type === "coin.updated" && watchCoin.current && e.coin.id === watchCoin.current.id) watchCoin.current.coin = e.coin;
+  });
+
+  // ---- balance (live) ----
   const pk = wallet.publicKey;
   useEffect(() => {
     if (!pk || !live) {
@@ -165,8 +170,12 @@ export function LaunchForm() {
     const load = () =>
       connection
         .getBalance(pk, "confirmed")
-        .then((b) => alive && setBalance(BigInt(b)))
-        .catch(() => alive && setBalance(null));
+        .then((b) => {
+          if (!alive) return;
+          setBalance(BigInt(b));
+          setBalanceErr(false);
+        })
+        .catch(() => alive && setBalanceErr(true));
     void load();
     const t = setInterval(load, 15_000);
     return () => {
@@ -180,8 +189,14 @@ export function LaunchForm() {
   const fee = config ? BigInt(config.launchFeeLamports) : null;
   const network = EST_BASE_FEE_LAMPORTS * BigInt(CHAIN_TX_COUNT);
   const priority = estPriorityFeeLamports(CHAIN_TX_COUNT);
-  const total = fee !== null && devBuyLamports !== null ? fee + devBuyLamports + network + priority + (rent ?? 0n) : null;
-  const insufficient = live && balance !== null && total !== null && balance < total;
+  const payment = fee !== null && devBuyLamports !== null ? fee + devBuyLamports : null;
+  const total = payment !== null ? payment + network + priority : null;
+  const required = payment !== null ? payment + FEE_BUFFER_LAMPORTS : null;
+  const insufficient = live && balance !== null && required !== null && balance < required;
+  const balanceUnknown = live && !!pk && balance === null;
+  const companyWallet = config?.companyWallet ?? null;
+  const clusterName = config ? (config.cluster === "mainnet-beta" ? "mainnet" : config.cluster) : "";
+  const liveBlocked = live && (insufficient || balanceUnknown || !companyWallet);
 
   const errors = useMemo(() => {
     const e: Record<string, string> = {};
@@ -254,9 +269,13 @@ export function LaunchForm() {
     );
 
   const run = async () => {
-    if (!draft || !config) return;
+    if (!draft || !config || runLock.current) return;
+    runLock.current = true;
+    setConfirming(false);
     setPhase("running");
     setSubmitErr(null);
+    setSetupNote(null);
+    if (live) setSteps((xs) => (xs[1]?.id === "finalize" ? xs : LIVE_STEP_ORDER.map((id) => xs.find((s) => s.id === id) ?? { id, status: "idle", signature: null, error: null })));
     let current: LaunchStepId = "upload";
     try {
       // 1) upload
@@ -291,7 +310,7 @@ export function LaunchForm() {
               windowMinSec: winMin * 60,
               windowMaxSec: winMax * 60,
               seedCommitment: await sha256Hex(wots.fromHex(draft.spSeedHex)),
-              // PAPER ONLY: the server simulates the program's reveal, so it needs the seed (sealed at rest until collapse).
+              // PAPER ONLY: the server simulates the reveal, so it needs the seed (sealed at rest until collapse).
               ...(!live ? { seed: draft.spSeedHex } : {}),
             }
           : {}),
@@ -310,40 +329,80 @@ export function LaunchForm() {
           mergeSteps(resp.steps.filter((s) => s.id !== "upload"));
         }
       } else {
-        // live: sign each returned unsigned tx in order (send w/ priority fee, confirm), then report every
-        // pending step. One tx may cover several steps (the program's create_launch does all of them).
+        // live (custodial): unsignedTxs[0] is the single payment (launch fee + dev buy) to the company wallet.
+        // Then confirm step "finalize"; the company wallet creates the mint + metadata, mints the supply and
+        // revokes authorities asynchronously, which we follow via WS coin.updated / GET coin.
         const launchId = resp.launchId;
-        const pending = resp.steps.filter((s) => s.id !== "upload" && s.status !== "done");
-        const sigs: string[] = [];
-        for (let i = 0; i < resp.unsignedTxs.length; i++) {
-          const target = pending[Math.min(i, pending.length - 1)];
-          current = target?.id ?? "finalize";
-          if (target) patchStep(target.id, { status: "running", error: null });
-          sigs.push(await signSendConfirm(resp.unsignedTxs[i]!, wallet, connection));
-        }
-        for (let i = 0; i < pending.length; i++) {
-          const s = pending[i]!;
-          const sig = sigs[Math.min(i, sigs.length - 1)];
-          if (!sig) break;
-          current = s.id;
-          patchStep(s.id, { status: "running", error: null });
+        const payStep = resp.steps.find((s) => s.id === "finalize");
+        if (payStep?.status !== "done") {
+          current = "finalize";
+          patchStep("finalize", { status: "running", error: null });
+          let sig = draft.paySig ?? null; // a retry never pays twice
+          if (!sig) {
+            const payTx = resp.unsignedTxs[0];
+            if (!payTx) throw new Error("The API did not return the payment transaction.");
+            sig = await signAndSend(payTx, wallet, connection);
+            const nextDraft: Draft = { ...draft, paySig: sig };
+            storage.set(DRAFT_KEY, JSON.stringify(nextDraft), true);
+            setDraft(nextDraft);
+          }
+          patchStep("finalize", { status: "running", signature: sig, error: null });
+          await waitForConfirmation(connection, sig, 90_000);
           let upd: Partial<CreateLaunchResponse> | null = null;
-          for (let attempt = 0; attempt < 30 && !upd; attempt++) {
+          const until = Date.now() + 120_000;
+          while (!upd) {
             try {
-              upd = await api.launchConfirm(launchId, s.id, sig);
+              upd = await api.launchConfirm(launchId, "finalize", sig);
             } catch (e) {
               // the API only accepts finalized signatures: wait and retry
-              if (!(e instanceof ApiError && e.code === "not_finalized")) throw e;
-              await new Promise((r) => setTimeout(r, 2000));
+              const retry = e instanceof ApiError && (e.code === "not_finalized" || e.status === 409 || e.status === 425 || e.offline);
+              if (!retry || Date.now() > until) throw e;
+              await sleep(2000);
             }
           }
-          if (!upd) throw new Error("Transaction not finalized yet. Retry in a moment.");
-          patchStep(s.id, { status: "done", signature: sig, error: null });
+          patchStep("finalize", { status: "done", signature: sig, error: null });
           if (upd.steps) {
-            mergeSteps(upd.steps.filter((v) => v.id !== "upload"));
+            mergeSteps(upd.steps.filter((v) => v.id !== "upload" && v.id !== "finalize"));
             resp = { ...resp, steps: upd.steps };
           }
         }
+
+        // company-wallet setup (async)
+        const coinId = resp.coin.id;
+        watchCoin.current = { id: coinId, coin: null };
+        const order: LaunchStepId[] = ["create_mint", "init_curve", "init_vault", "dev_buy"];
+        const markDoneThrough = (n: number) =>
+          setSteps((xs) => xs.map((s) => (order.indexOf(s.id) > -1 && order.indexOf(s.id) < n ? { ...s, status: "done", error: null } : order.indexOf(s.id) === n ? { ...s, status: "running" } : s)));
+        markDoneThrough(0);
+        current = "create_mint";
+        const deadline = Date.now() + COIN_SETUP_TIMEOUT_MS;
+        let lastPoll = 0;
+        for (;;) {
+          if (Date.now() - lastPoll > 2500) {
+            lastPoll = Date.now();
+            try {
+              const c = await api.coin(coinId);
+              if (watchCoin.current) watchCoin.current.coin = c;
+            } catch {
+              /* transient; keep watching */
+            }
+          }
+          const c = watchCoin.current?.coin ?? null;
+          if (c?.status === "failed") throw new Error("The company wallet could not finish setting up this coin. Your payment will be refunded.");
+          if (c && c.status !== "pending") {
+            markDoneThrough(order.length);
+            setResult((r) => (r ? { ...r, coin: c } : r));
+            break;
+          }
+          if (c?.mint) markDoneThrough(1);
+          if (Date.now() > deadline) {
+            setSetupNote("Payment verified. The company wallet is still setting up the coin; follow progress on the coin page.");
+            break;
+          }
+          await sleep(500);
+        }
+        watchCoin.current = null;
+        resp = { ...resp, steps: resp.steps.map((s) => ({ ...s, status: s.status === "error" ? "error" : "done" })) };
       }
       const failed = resp.steps.find((s) => s.status === "error");
       if (failed) {
@@ -356,6 +415,9 @@ export function LaunchForm() {
       const msg = e instanceof ApiError && e.offline ? "API offline — nothing was double-submitted. Retry when it's back." : errorMessage(e);
       patchStep(current, { status: "error", error: msg });
       setPhase("failed");
+      watchCoin.current = null;
+    } finally {
+      runLock.current = false;
     }
   };
 
@@ -365,6 +427,12 @@ export function LaunchForm() {
     if (!valid) return setSubmitErr("Fix the highlighted fields.");
     if (!keyDownloaded) return setSubmitErr("Download your Quantum Vault keyfile first.");
     if (insufficient) return setSubmitErr("Insufficient SOL balance for this launch.");
+    if (live) {
+      if (balanceUnknown) return setSubmitErr("Couldn't read your SOL balance. Check your connection and try again.");
+      if (!companyWallet) return setSubmitErr("Live launches are unavailable: the company wallet is not configured.");
+      setSubmitErr(null);
+      return setConfirming(true); // explicit mainnet confirmation before the wallet prompt
+    }
     void run();
   };
 
@@ -411,7 +479,9 @@ export function LaunchForm() {
           <SectionTitle right={<Badge variant={simulated ? "muted" : "solid"}>{simulated ? "Paper · simulated" : "Live"}</Badge>}>
             Launching ${ticker}
           </SectionTitle>
-          <LaunchStepper steps={steps} simulated={simulated} retrying={phase === "running"} onRetry={() => void run()} />
+          <LaunchStepper steps={steps} simulated={simulated} retrying={phase === "running"} onRetry={() => void run()} labels={live ? LIVE_STEP_LABEL : undefined} />
+          {setupNote && <p className="mt-3 text-sm text-ash" data-testid="launch-setup-note">{setupNote}</p>}
+          {live && <CustodialNotice topic="launch" className="mt-4" />}
           {phase === "done" && coinId && (
             <div className="mt-5 space-y-3" data-testid="launch-success">
               <p className="flex items-center gap-2 font-semibold"><IconCheck className="h-4 w-4" /> ${ticker} is launched.</p>
@@ -521,7 +591,7 @@ export function LaunchForm() {
             <label className="label" htmlFor="l-dev">Dev buy (SOL)</label>
             <input id="l-dev" className="input font-mono" inputMode="decimal" value={devBuy} onChange={(e) => setDevBuy(e.target.value)} />
             {field("devBuy")}
-            <p className="mt-1 text-xs text-ash">Dev tokens go straight into your WOTS-sealed quantum vault with a {config ? formatMinutes(config.vaultTimelockSec) : "24h"} public timelock.</p>
+            <p className="mt-1 text-xs text-ash">Dev tokens are held by the company wallet in your WOTS-sealed vault, with a {config ? formatMinutes(config.vaultTimelockSec) : "24h"} public timelock enforced by the QUBIT service.</p>
           </div>
           <div className="rounded-xl border border-fg/10 p-3">
             <label className="flex min-h-[44px] items-center gap-3 text-sm">
@@ -585,24 +655,44 @@ export function LaunchForm() {
           <dl className="space-y-1.5 font-mono text-xs">
             <Row k="Launch fee" v={fee !== null ? `${lamportsToSol(fee, 6)} SOL` : "—"} />
             <Row k="Dev buy" v={devBuyLamports !== null ? `${lamportsToSol(devBuyLamports, 6)} SOL` : "—"} />
-            <Row k={`Network fees (est., ${CHAIN_TX_COUNT} tx)`} v={`${lamportsToSol(network, 6)} SOL`} />
-            <Row k="Priority fees (est.)" v={`${lamportsToSol(priority, 6)} SOL`} />
-            <Row k="Rent (est.)" v={rent !== null ? `${lamportsToSol(rent, 6)} SOL` : "—"} />
+            <Row k={`Network fee (est., ${CHAIN_TX_COUNT} tx)`} v={`${lamportsToSol(network, 6)} SOL`} />
+            <Row k="Priority fee (est.)" v={`${lamportsToSol(priority, 6)} SOL`} />
+            <Row k="Mint, metadata, rent" v="paid by QUBIT" />
             <div className="my-2 border-t border-fg/10" />
             <Row k="Total (est.)" v={total !== null ? `${lamportsToSol(total, 6)} SOL` : "—"} strong />
-            {live && <Row k="Your balance" v={balance !== null ? `${lamportsToSol(balance, 6)} SOL` : "—"} />}
+            {live && <Row k="Required balance (+0.01 SOL buffer)" v={required !== null ? `${lamportsToSol(required, 6)} SOL` : "—"} />}
+            {live && <Row k="Your balance" v={balance !== null ? `${lamportsToSol(balance, 6)} SOL` : balanceErr ? "unavailable" : "—"} />}
           </dl>
           {simulated && <p className="mt-2 text-[11px] text-ash">Paper mode: transactions are simulated, no SOL is spent.</p>}
+          {live && (
+            <p className="mt-2 text-[11px] text-ash">
+              You sign one payment (launch fee + dev buy) to the company wallet <CompanyWalletLink />.
+            </p>
+          )}
           {insufficient && (
-            <p className="mt-2 flex items-center gap-2 rounded-lg border-2 border-fg p-2 text-xs font-semibold" role="alert">
+            <p className="mt-2 flex items-center gap-2 rounded-lg border-2 border-fg p-2 text-xs font-semibold" role="alert" data-testid="insufficient-balance">
               <IconAlert className="h-4 w-4" /> Insufficient balance.
             </p>
           )}
+          <CustodialNotice topic="launch" className="mt-3" />
         </Card>
         {paused && <p className="flex items-center gap-2 rounded-xl border-2 border-fg p-3 text-sm font-semibold"><IconAlert className="h-4 w-4" />Launches are paused by the platform.</p>}
         {submitErr && <p className="flex items-start gap-2 text-sm font-semibold" role="alert" data-testid="launch-error"><IconAlert className="mt-0.5 h-4 w-4 shrink-0" />{submitErr}</p>}
-        {session ? (
-          <button className="btn-primary w-full" disabled={!draft || !config || !!paused || insufficient} data-testid="launch-submit">
+        {session && confirming && live && payment !== null && companyWallet ? (
+          <Card className="space-y-3 border-2 border-fg" data-testid="launch-confirm-step">
+            <p className="text-sm font-semibold" role="alert">
+              You are sending {lamportsToSol(payment, 9)} SOL on {clusterName} to {shortAddr(companyWallet)}
+            </p>
+            <p className="text-xs text-ash">
+              Recipient: QUBIT company wallet <AccountLink addr={companyWallet} />. Plus ~{lamportsToSol(network + priority, 6)} SOL network fees. This is a real, irreversible transfer.
+            </p>
+            <div className="flex gap-2">
+              <button type="button" className="btn-primary flex-1" onClick={() => void run()} disabled={liveBlocked || !!paused} data-testid="launch-confirm">Confirm &amp; sign</button>
+              <button type="button" className="btn-ghost" onClick={() => setConfirming(false)}>Cancel</button>
+            </div>
+          </Card>
+        ) : session ? (
+          <button className="btn-primary w-full" disabled={!draft || !config || !!paused || liveBlocked} data-testid="launch-submit">
             {launchType === "superposition" ? "Launch into superposition" : "Launch"}
           </button>
         ) : (

@@ -12,10 +12,17 @@ import type { LedgerLine } from "../store/types.js";
  *  company:payable:<wallet> accrued, unpaid holder rewards
  *  company:buyback|reserve  fee pools
  *  company:entangle         in-flight entangled routing
+ *  company:ops              launch-fee slice reserved for on-chain costs; network fees/rent are drawn from it
+ *  company:launch:<coinId>  live: dev-buy SOL received with the launch fee, until the dev buy executes
+ *  company:unidentified     live: inflows to the company wallet that match no intent (suspense; admin alert)
  *  company:opening          live-mode opening balance (recon)
  *  equity:opening           counter-entry for the opening balance
- * Every `company:*` account is SOL that sits in the company wallet => reconciled against RPC.
+ *  expense:network          network fees + rent actually spent by the company wallet
+ *  external:unidentified    counter-entry for unidentified inflows
+ * CUSTODIAL MODE: every `company:*`, `curve:*`, `batch:*` and `vault:*` account is SOL that sits in the
+ * company wallet => reconciled against the real (RPC, finalized) balance. See CUSTODY_PREFIXES.
  */
+export const CUSTODY_PREFIXES = ["company:", "curve:", "batch:", "vault:"] as const;
 export const A = {
   user: (w: string) => `user:${w}`,
   curve: (c: string) => `curve:${c}`,
@@ -26,6 +33,11 @@ export const A = {
   buyback: "company:buyback",
   reserve: "company:reserve",
   entangle: "company:entangle",
+  ops: "company:ops",
+  launchEscrow: (c: string) => `company:launch:${c}`,
+  unidentified: "company:unidentified",
+  expense: "expense:network",
+  external: "external:unidentified",
 } as const;
 
 export function feeSplit(ctx: Ctx, fee: bigint): { holders: bigint; buyback: bigint; reserve: bigint } {

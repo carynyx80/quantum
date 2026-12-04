@@ -14,6 +14,8 @@ export interface ReconStatus {
   driftLamports: string | null;
   message: string;
   alerts: { at: string; message: string }[];
+  /** live: per-mint token custody check results */
+  tokens?: { coinId: string; mint: string; onChain: string | null; expected: string; drift: string | null }[];
 }
 
 /** $QUBIT balance source. Returns null when unknown (TOKEN_MINT unset or RPC failure) — never guessed. */
@@ -31,4 +33,10 @@ export interface Ctx {
   recon: ReconStatus;
   txSender: TxSender;
   queueKind: "bullmq" | "interval" | "none";
+  /** register fire-and-forget work (payout sends, launch pipelines) so tests / shutdown can await it */
+  track(p: Promise<unknown>): void;
+  /** resolves when all tracked work has settled */
+  idle(): Promise<void>;
+  /** raise an admin alert (kept on ctx.recon.alerts and logged at error level) */
+  alert(message: string, extra?: Record<string, unknown>): void;
 }

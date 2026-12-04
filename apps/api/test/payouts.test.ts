@@ -43,7 +43,7 @@ describe("no double payouts", () => {
     expect(rs.filter((r) => r.statusCode === 200)).toHaveLength(1);
     expect(rs.filter((r) => r.statusCode === 409)).toHaveLength(7);
     await flush();
-    const paid = (await t.store.listPayouts({ wallet: holder.wallet, status: ["paid"] })).reduce((a, p) => a + p.lamports, 0n);
+    const paid = (await t.store.listPayouts({ wallet: holder.wallet, status: ["paid"] })).reduce((a, p) => a + p.amount, 0n);
     expect(paid).toBe(await t.store.sumAccruals(holder.wallet));
     // replay after paid returns the same payout, no new one
     const again = await t.app.inject({ method: "POST", url: "/v1/rewards/claim", cookies: { qubit_session: holder.cookie }, payload: { idempotencyKey: randomUUID() } });

@@ -2,9 +2,17 @@ import { z } from "zod";
 import { DEFAULT_VAULT_TIMELOCK_SEC, DEFAULT_WINDOW_MAX_SEC, DEFAULT_WINDOW_MIN_SEC, LAMPORTS_PER_SOL } from "@qubit/shared";
 
 /**
- * Typed configuration. NOTE: COMPANY_WALLET_SECRET_KEY and DEPLOYER_SECRET_KEY are deliberately
- * NOT part of this schema; the company secret is read only in src/wallet/company.ts.
+ * Typed configuration. NOTE: COMPANY_WALLET_SECRET_KEY is deliberately NOT part of this schema;
+ * the company secret is read only in src/wallet/company.ts. HELIUS_API_KEY only ever appears inside
+ * rpcUrls, which are redacted by redactedConfig() and never returned by any route.
  */
+export const DEFAULT_COMPANY_WALLET = "DDhVBh8HSwvYmCmXRowowUdDLcCc5vA9BM3GJMR3hm1j";
+const sol = (d: number, positive = false) =>
+  z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v === "" ? d : Number(v)))
+    .pipe(positive ? z.number().positive() : z.number().nonnegative());
 const bool = z
   .string()
   .optional()
@@ -30,29 +38,29 @@ const schema = z
     PORT: int(4000),
     HOST: z.string().default("0.0.0.0"),
     MODE: z.enum(["paper", "live"]).default("paper"),
-    SOLANA_CLUSTER: z.enum(["devnet", "mainnet-beta"]).default("devnet"),
+    SOLANA_CLUSTER: z.enum(["devnet", "mainnet-beta"]).default("mainnet-beta"),
     SOLANA_RPC_URL: optStr,
     HELIUS_API_KEY: optStr,
     HELIUS_WEBHOOK_SECRET: optStr,
     DATABASE_URL: optStr,
     REDIS_URL: optStr,
-    COMPANY_WALLET_ADDRESS: optStr,
-    PROGRAM_ID: z.string().default("AKQ7CX2eUi83tQw2FRbA8JsSNMvZK3469WtNfgUHG7DN"),
+    COMPANY_WALLET_ADDRESS: z.string().optional().transform((v) => (v && v.trim() ? v.trim() : DEFAULT_COMPANY_WALLET)),
     ADMIN_WALLETS: csv,
     TOKEN_MINT: optStr,
     HOLDER_SHARE_BPS: int(5000),
     BUYBACK_BPS: int(3000),
     RESERVE_BPS: int(2000),
-    LAUNCH_FEE_SOL: z
-      .string()
-      .optional()
-      .transform((v) => (v === undefined || v === "" ? 0.02 : Number(v)))
-      .pipe(z.number().nonnegative()),
+    LAUNCH_FEE_SOL: sol(0.025),
+    /** live: minimum buy / commit (company pays ATA rent for superposition fills) */
+    MIN_PAYMENT_SOL: sol(0.01),
+    /** live: refuse to run with the non-durable in-memory store unless explicitly allowed (tests) */
+    ALLOW_MEMORY_STORE_LIVE: bool,
     AUDITED: bool,
     PINATA_JWT: optStr,
     WEB_ORIGIN: z.string().default("http://localhost:3000"),
     SESSION_SECRET: z.string().default("dev-insecure-session-secret-change-me-please"),
     RECON_TOLERANCE_LAMPORTS: int(10_000_000),
+    RECON_TOKEN_TOLERANCE: int(0),
     PER_WALLET_COMMIT_CAP_SOL: z
       .string()
       .optional()
@@ -80,19 +88,21 @@ export interface AppConfig {
   heliusWebhookSecret: string | null;
   databaseUrl: string | null;
   redisUrl: string | null;
-  companyWalletAddress: string | null;
-  programId: string;
+  companyWalletAddress: string;
   adminWallets: string[];
   tokenMint: string | null;
   holderShareBps: number;
   buybackBps: number;
   reserveBps: number;
   launchFeeLamports: bigint;
+  minPaymentLamports: bigint;
+  allowMemoryStoreLive: boolean;
   audited: boolean;
   pinataJwt: string | null;
   webOrigins: string[];
   sessionSecret: string;
   reconToleranceLamports: bigint;
+  reconTokenTolerance: bigint;
   perWalletCommitCapLamports: bigint;
   superpositionMinWindowSec: number;
   superpositionMaxWindowSec: number;
@@ -105,6 +115,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const rpcUrls: string[] = [];
   if (c.SOLANA_RPC_URL) rpcUrls.push(c.SOLANA_RPC_URL);
   if (c.HELIUS_API_KEY) rpcUrls.push(`https://${c.SOLANA_CLUSTER === "devnet" ? "devnet" : "mainnet"}.helius-rpc.com/?api-key=${c.HELIUS_API_KEY}`);
+  // public endpoint last (rate-limited; fallback only)
   rpcUrls.push(c.SOLANA_CLUSTER === "devnet" ? "https://api.devnet.solana.com" : "https://api.mainnet-beta.solana.com");
   return {
     nodeEnv: c.NODE_ENV,
@@ -118,18 +129,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     databaseUrl: c.DATABASE_URL,
     redisUrl: c.REDIS_URL,
     companyWalletAddress: c.COMPANY_WALLET_ADDRESS,
-    programId: c.PROGRAM_ID,
     adminWallets: c.ADMIN_WALLETS,
     tokenMint: c.TOKEN_MINT,
     holderShareBps: c.HOLDER_SHARE_BPS,
     buybackBps: c.BUYBACK_BPS,
     reserveBps: c.RESERVE_BPS,
     launchFeeLamports: BigInt(Math.round(c.LAUNCH_FEE_SOL * Number(LAMPORTS_PER_SOL))),
+    minPaymentLamports: BigInt(Math.round(c.MIN_PAYMENT_SOL * Number(LAMPORTS_PER_SOL))),
+    allowMemoryStoreLive: c.ALLOW_MEMORY_STORE_LIVE,
     audited: c.AUDITED,
     pinataJwt: c.PINATA_JWT,
     webOrigins: c.WEB_ORIGIN.split(",").map((s) => s.trim()).filter(Boolean),
     sessionSecret: c.SESSION_SECRET,
     reconToleranceLamports: BigInt(c.RECON_TOLERANCE_LAMPORTS),
+    reconTokenTolerance: BigInt(c.RECON_TOKEN_TOLERANCE),
     perWalletCommitCapLamports: BigInt(Math.round(c.PER_WALLET_COMMIT_CAP_SOL * Number(LAMPORTS_PER_SOL))),
     superpositionMinWindowSec: DEFAULT_WINDOW_MIN_SEC,
     superpositionMaxWindowSec: DEFAULT_WINDOW_MAX_SEC,
@@ -143,13 +156,29 @@ export function redactedConfig(c: AppConfig): Record<string, unknown> {
   return {
     ...c,
     launchFeeLamports: c.launchFeeLamports.toString(),
+    minPaymentLamports: c.minPaymentLamports.toString(),
     reconToleranceLamports: c.reconToleranceLamports.toString(),
+    reconTokenTolerance: c.reconTokenTolerance.toString(),
     perWalletCommitCapLamports: c.perWalletCommitCapLamports.toString(),
-    rpcUrls: c.rpcUrls.map((u) => u.replace(/api-key=[^&]+/, "api-key=***")),
+    rpcUrls: c.rpcUrls.map(redactUrl),
     databaseUrl: c.databaseUrl ? "***" : null,
     redisUrl: c.redisUrl ? "***" : null,
     sessionSecret: "***",
     pinataJwt: c.pinataJwt ? "***" : null,
     heliusWebhookSecret: c.heliusWebhookSecret ? "***" : null,
   };
+}
+
+/** Strip credentials (api keys, user:pass, tokens in query) from an RPC URL before logging. */
+export function redactUrl(u: string): string {
+  try {
+    const url = new URL(u);
+    if (url.username || url.password) { url.username = "***"; url.password = ""; }
+    for (const k of [...url.searchParams.keys()]) url.searchParams.set(k, "***");
+    // path segments that look like tokens (e.g. QuickNode /<token>/)
+    url.pathname = url.pathname.split("/").map((p) => (p.length >= 20 ? "***" : p)).join("/");
+    return url.toString();
+  } catch {
+    return "***";
+  }
 }

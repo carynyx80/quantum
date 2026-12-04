@@ -5,10 +5,10 @@ import { wots, type Vault, type VaultWithdrawal } from "@qubit/shared";
 import type { Ctx } from "../context.js";
 import { HttpError, isHex, paperSig, parseLamports } from "../lib/util.js";
 import type { VaultRec } from "../store/types.js";
-import { buildCancelWithdrawal, buildExecuteWithdrawal, buildRequestWithdrawal, vaultAddress, withdrawalPda } from "./chain.js";
 import { refreshScore, toCoin, toWithdrawal } from "./coins.js";
-import { assertNotPaused } from "./guards.js";
+import { assertLiveMoney, assertNotPaused } from "./guards.js";
 import { A, cr, dr, post } from "./ledger.js";
+import { ensurePayout } from "./rewards.js";
 
 export type VaultResponse = Vault & { withdrawalNonce: number };
 
@@ -42,9 +42,11 @@ function owned(v: VaultRec | null, wallet: string): VaultRec {
 /**
  * Withdrawal request: owner session AND a valid one-time WOTS signature over
  * wots.withdrawalMessage(vault, nonce, amount, asset, nextPubkeyHash) against the stored pubkey hash.
- * The vault then rotates to nextPubkeyHash; the withdrawal executes only after the timelock.
+ * `vault` (32 bytes) = new PublicKey(vault.address).toBytes() = coinIdBytes(coinId) — the custody ID, not an account.
+ * The vault then rotates to nextPubkeyHash; the withdrawal executes only after the (public) timelock.
+ * Custodial: no on-chain step; both modes record it server-side.
  */
-export async function requestWithdrawal(ctx: Ctx, wallet: string, coinId: string, body: unknown): Promise<VaultWithdrawal & { unsignedTxs?: string[] }> {
+export async function requestWithdrawal(ctx: Ctx, wallet: string, coinId: string, body: unknown): Promise<VaultWithdrawal> {
   await assertNotPaused(ctx);
   const b = reqSchema.parse(body);
   const amount = parseLamports(b.amount);
@@ -61,31 +63,17 @@ export async function requestWithdrawal(ctx: Ctx, wallet: string, coinId: string
       throw new HttpError(401, "bad_wots_signature", "Winternitz signature invalid");
     }
     const now = ctx.now();
-    const live = ctx.config.mode === "live";
-    // live: id = withdrawal PDA; the record is created when the indexer sees WithdrawalRequested
-    const id = live ? withdrawalPda(ctx, vaultAddress(ctx, coinId), BigInt(v.nonce)).toBase58() : randomUUID();
-    const rec = { id, coinId, amount, asset: b.asset, requestedAt: now, executableAt: new Date(now.getTime() + v.timelockSec * 1000), status: "pending" as const, signature: null, nonce: v.nonce };
-    if (live) return rec;
+    const rec = { id: randomUUID(), coinId, amount, asset: b.asset, requestedAt: now, executableAt: new Date(now.getTime() + v.timelockSec * 1000), status: "pending" as const, signature: null, nonce: v.nonce };
     await s.insertWithdrawal(rec);
     await s.updateVault(coinId, { wotsPubkeyHash: next, nonce: v.nonce + 1 });
     return rec;
   });
-  if (ctx.config.mode === "live") {
-    const unsignedTxs = await buildRequestWithdrawal(ctx, wallet, coinId, BigInt(w.nonce), amount, b.asset === "token" ? 0 : 1, b.nextPubkeyHash.toLowerCase(), wots.fromHex(b.wotsSignature));
-    return { ...toWithdrawal(w, ctx.now()), unsignedTxs };
-  }
   const out = toWithdrawal(w, ctx.now());
   ctx.hub.broadcast({ type: "vault.withdrawal", withdrawal: out });
   return out;
 }
 
-export async function cancelWithdrawal(ctx: Ctx, wallet: string, coinId: string, wid: string): Promise<VaultWithdrawal & { unsignedTx?: string }> {
-  if (ctx.config.mode === "live") {
-    owned(await ctx.store.getVault(coinId), wallet);
-    const w = await ctx.store.getWithdrawal(wid);
-    if (!w || w.coinId !== coinId) throw new HttpError(404, "not_found", "withdrawal not found");
-    return { ...toWithdrawal(w, ctx.now()), unsignedTx: await buildCancelWithdrawal(ctx, wallet, coinId, BigInt(w.nonce)) };
-  }
+export async function cancelWithdrawal(ctx: Ctx, wallet: string, coinId: string, wid: string): Promise<VaultWithdrawal> {
   const w = await ctx.store.tx(async (s) => {
     owned(await s.getVault(coinId), wallet);
     const w = await s.getWithdrawal(wid);
@@ -98,26 +86,24 @@ export async function cancelWithdrawal(ctx: Ctx, wallet: string, coinId: string,
   return out;
 }
 
-export async function executeWithdrawal(ctx: Ctx, wallet: string, coinId: string, wid: string): Promise<VaultWithdrawal & { unsignedTx?: string }> {
+/**
+ * Execute after the timelock. Paper: credited internally. Live (custodial): the vault ledger is debited and a
+ * Payout (tokens from the company ATA, or SOL) is queued to the owner via the single-flight sender; the
+ * withdrawal's `signature` is filled in once that payout is FINALIZED. No unsignedTx is ever returned.
+ */
+export async function executeWithdrawal(ctx: Ctx, wallet: string, coinId: string, wid: string): Promise<VaultWithdrawal> {
   await assertNotPaused(ctx);
   const now = ctx.now();
-  if (ctx.config.mode === "live") {
-    owned(await ctx.store.getVault(coinId), wallet);
-    const w = await ctx.store.getWithdrawal(wid);
-    if (!w || w.coinId !== coinId) throw new HttpError(404, "not_found", "withdrawal not found");
-    if (now < w.executableAt) throw new HttpError(409, "timelocked", "timelock not elapsed");
-    const coin = await ctx.store.getCoin(coinId);
-    if (!coin?.mint) throw new HttpError(409, "no_mint", "coin mint not known yet");
-    const unsignedTx = await buildExecuteWithdrawal(ctx, wallet, coinId, coin.mint, BigInt(w.nonce));
-    return { ...toWithdrawal(w, now), unsignedTx };
-  }
-  const w = await ctx.store.tx(async (s) => {
+  const live = ctx.config.mode === "live";
+  if (live) assertLiveMoney(ctx);
+  const res = await ctx.store.tx(async (s) => {
     const v = owned(await s.getVault(coinId), wallet);
     const w = await s.getWithdrawal(wid);
     if (!w || w.coinId !== coinId) throw new HttpError(404, "not_found", "withdrawal not found");
     if (w.status !== "pending" && w.status !== "executable") throw new HttpError(409, "bad_state", `withdrawal is ${w.status}`);
     if (now < w.executableAt) throw new HttpError(409, "timelocked", "timelock not elapsed");
-    const sig = paperSig("withdraw", w.id);
+    const coin = await s.getCoin(coinId);
+    if (live && w.asset === "token" && !coin?.mint) throw new HttpError(409, "no_mint", "coin mint not created yet");
     if (w.asset === "token") {
       if (v.tokenBalance < w.amount) throw new HttpError(409, "insufficient_vault_balance", "vault balance too low");
       await s.updateVault(coinId, { tokenBalance: v.tokenBalance - w.amount });
@@ -125,11 +111,17 @@ export async function executeWithdrawal(ctx: Ctx, wallet: string, coinId: string
     } else {
       if (v.solBalance < w.amount) throw new HttpError(409, "insufficient_vault_balance", "vault balance too low");
       await s.updateVault(coinId, { solBalance: v.solBalance - w.amount, sealedLamports: v.sealedLamports - w.amount });
-      await post(s, `withdraw:${w.id}`, [cr(A.vault(coinId), w.amount), dr(A.user(wallet), w.amount, "vault withdrawal")], now);
+      await post(s, `withdraw:${w.id}`, [cr(A.vault(coinId), w.amount), dr(live ? A.payable(wallet) : A.user(wallet), w.amount, "vault withdrawal")], now);
     }
-    return s.updateWithdrawal(wid, { status: "executed", signature: sig });
+    if (!live) return { w: await s.updateWithdrawal(wid, { status: "executed", signature: paperSig("withdraw", w.id) }), payout: null };
+    const x = await ensurePayout(s, {
+      idempotencyKey: `withdrawal:${w.id}`, wallet, kind: "vault_withdrawal", asset: w.asset,
+      mint: w.asset === "token" ? coin!.mint : null, amount: w.amount, ref: `withdrawal:${w.id}`,
+    }, now);
+    return { w: await s.updateWithdrawal(wid, { status: "executed" }), payout: x.fresh ? x.payout : null };
   });
-  const out = toWithdrawal(w, now);
+  if (res.payout) void ctx.txSender.enqueue(res.payout.id);
+  const out = toWithdrawal(res.w, now);
   ctx.hub.broadcast({ type: "vault.withdrawal", withdrawal: out });
   const c = await refreshScore(ctx, coinId);
   if (c) ctx.hub.broadcast({ type: "coin.updated", coin: await toCoin(ctx, c) });

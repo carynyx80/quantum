@@ -1,7 +1,8 @@
 import type { Ctx } from "../context.js";
 import { HttpError } from "../lib/util.js";
 import type { AdminConfigData } from "../store/types.js";
-import { hasCompanySecret } from "../wallet/company.js";
+import { companyIdentity } from "../wallet/company.js";
+import { minLaunchCostLamports } from "./solana.js";
 
 export interface Effective {
   paused: AdminConfigData["paused"];
@@ -23,8 +24,15 @@ export async function effective(ctx: Ctx): Promise<Effective> {
     superpositionMaxWindowSec: a?.superpositionMaxWindowSec ?? c.superpositionMaxWindowSec,
     vaultTimelockSec: a?.vaultTimelockSec ?? c.vaultTimelockSec,
     perWalletCommitCapLamports: a?.perWalletCommitCapLamports ? BigInt(a.perWalletCommitCapLamports) : c.perWalletCommitCapLamports,
-    launchFeeLamports: a?.launchFeeLamports ? BigInt(a.launchFeeLamports) : c.launchFeeLamports,
+    launchFeeLamports: effectiveLaunchFee(ctx, a?.launchFeeLamports ? BigInt(a.launchFeeLamports) : c.launchFeeLamports),
   };
+}
+
+/** live: the launch fee can never be lower than the on-chain cost of creating the coin (rent + Metaplex fee + tx fees) */
+export function effectiveLaunchFee(ctx: Ctx, configured: bigint): bigint {
+  if (ctx.config.mode !== "live") return configured;
+  const min = minLaunchCostLamports();
+  return configured < min ? min : configured;
 }
 
 export async function setPaused(ctx: Ctx, patch: Partial<AdminConfigData["paused"]>): Promise<void> {
@@ -39,12 +47,24 @@ export async function assertNotPaused(ctx: Ctx, what?: keyof AdminConfigData["pa
 }
 
 /**
- * Live-money guard: real SOL may move from the company wallet ONLY when
- * MODE=live AND the company secret is configured AND the last reconciliation was healthy.
+ * Live identity: MODE=live AND COMPANY_WALLET_SECRET_KEY present AND it derives exactly
+ * COMPANY_WALLET_ADDRESS AND a durable store. Otherwise live mode is REFUSED (reported live:false).
+ */
+export function liveIdentityStatus(ctx: Ctx): { ok: boolean; reason: string } {
+  if (ctx.config.mode !== "live") return { ok: false, reason: "MODE is not live" };
+  const id = companyIdentity(ctx.config.companyWalletAddress);
+  if (!id.ok) return id;
+  if (ctx.store.kind !== "prisma" && !ctx.config.allowMemoryStoreLive) return { ok: false, reason: "live mode requires a durable Postgres store (DATABASE_URL)" };
+  return { ok: true, reason: "ok" };
+}
+
+/**
+ * Live-money guard: real value may move into or out of the company wallet ONLY when the live identity
+ * holds AND the last reconciliation was healthy.
  */
 export function liveMoneyStatus(ctx: Ctx): { ok: boolean; reason: string } {
-  if (ctx.config.mode !== "live") return { ok: false, reason: "MODE is not live" };
-  if (!hasCompanySecret()) return { ok: false, reason: "company wallet secret not configured" };
+  const id = liveIdentityStatus(ctx);
+  if (!id.ok) return id;
   if (ctx.recon.healthy !== true) return { ok: false, reason: "reconciliation not healthy" };
   return { ok: true, reason: "ok" };
 }

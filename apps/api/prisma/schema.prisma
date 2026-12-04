@@ -57,7 +57,32 @@ model Launch {
   creator        String
   steps          Json
   unsignedTxs    Json
+  intentId       String?
   createdAt      DateTime
+}
+
+/// Two-step payment into the company wallet (see packages/shared/src/intents.ts).
+/// paymentSignature is UNIQUE: one on-chain payment can settle at most one intent.
+model Intent {
+  id                   String   @id
+  idempotencyKey       String   @unique
+  kind                 String
+  wallet               String
+  coinId               String
+  payAmount            BigInt
+  payAsset             String
+  minOut               BigInt?
+  status               String
+  paymentSignature     String?  @unique
+  settlementSignatures Json
+  expiresAt            DateTime
+  error                String?
+  meta                 Json
+  createdAt            DateTime
+  updatedAt            DateTime
+
+  @@index([status, expiresAt])
+  @@index([wallet])
 }
 
 model Batch {
@@ -168,11 +193,17 @@ model LedgerEntry {
   @@index([journalId])
 }
 
+/// Outbound transfer from the company wallet (SOL or SPL token), sent by the single-flight TxSender.
+/// `amount` keeps the legacy column name "lamports" so `prisma db push` stays non-destructive.
 model Payout {
   id             String   @id
   idempotencyKey String   @unique
   wallet         String
-  lamports       BigInt
+  kind           String   @default("reward")
+  asset          String   @default("sol")
+  mint           String?
+  amount         BigInt   @map("lamports")
+  ref            String?
   status         String
   signature      String?
   attempts       Int
@@ -181,6 +212,7 @@ model Payout {
   updatedAt      DateTime
 
   @@index([wallet])
+  @@index([status])
 }
 
 model RewardAccrual {

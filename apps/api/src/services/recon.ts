@@ -1,63 +1,118 @@
+import { CURVE_TOKEN_SUPPLY, TOKEN_TOTAL_SUPPLY } from "@qubit/shared";
 import type { Ctx } from "../context.js";
+import type { CoinRec } from "../store/types.js";
 import { setPaused } from "./guards.js";
-import { cr, dr, post, verifyLedger } from "./ledger.js";
+import { CUSTODY_PREFIXES, cr, dr, post, verifyLedger } from "./ledger.js";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** SOL the ledger says the company wallet holds (every custody account) */
+export async function ledgerCustodyLamports(ctx: Ctx): Promise<bigint> {
+  let t = 0n;
+  for (const p of CUSTODY_PREFIXES) t += await ctx.store.accountBalance(p);
+  return t;
+}
+
+/**
+ * Tokens of `coin` the company ATA must hold:
+ *   unsold curve inventory (realToken) + migration reserve (TOTAL - CURVE supply) + dev vault
+ *   + entangled custody (holder rows owned by other coins' vault custody IDs) + unpaid token payouts.
+ */
+export async function expectedTokenCustody(ctx: Ctx, coin: CoinRec): Promise<bigint> {
+  let t = coin.realToken + (TOKEN_TOTAL_SUPPLY - CURVE_TOKEN_SUPPLY);
+  t += (await ctx.store.getVault(coin.id))?.tokenBalance ?? 0n;
+  for (const p of await ctx.store.listPairs()) {
+    if (p.coinB !== coin.id) continue;
+    const va = await ctx.store.getVault(p.coinA);
+    if (va) t += await ctx.store.getHolder(coin.id, va.address);
+  }
+  for (const p of await ctx.store.listPayouts({ status: ["pending", "sending"] })) {
+    if (p.asset === "token" && p.mint === coin.mint) t += p.amount;
+  }
+  return t;
+}
 
 /**
  * Reconciliation (every 5 min).
- *  live:  company wallet SOL (RPC, finalized) vs ledger `company:*` balance. First run books an
- *         opening balance. Drift > tolerance => pause payouts + batches and raise an admin alert.
+ *  live:  1) index the company wallet (so every finalized inflow is booked), 2) snapshot under the sender
+ *         mutex (no company tx in flight): real SOL balance vs ledger custody, and every custodied mint's
+ *         real token balance vs expectedTokenCustody. First run books an opening balance.
+ *         SOL drift > tolerance (either direction) or a token SHORTFALL => pause payouts + batches, admin alert.
+ *         A token SURPLUS (someone sent tokens without a memo) only alerts (no griefing via dust).
+ *         Drift is re-checked up to 3 times (a payment may finalize between balance read and indexing).
  *  paper: internal invariants — every journal balances, ledger nets to zero, paid <= accrued.
  */
-export async function runRecon(ctx: Ctx): Promise<void> {
+export async function runRecon(ctx: Ctx, opts: { retries?: number; retryDelayMs?: number } = {}): Promise<void> {
   const r = ctx.recon;
   const now = ctx.now();
   r.lastRunAt = now.toISOString();
   r.mode = ctx.config.mode;
-  const problems: string[] = [];
-  try {
-    const lv = await verifyLedger(ctx.store);
-    problems.push(...lv.problems);
-    const accrued = await ctx.store.sumAllAccruals();
-    const paid = (await ctx.store.listPayouts({ status: ["paid"] })).reduce((a, p) => a + p.lamports, 0n);
-    if (paid > accrued) problems.push(`paid ${paid} exceeds accrued ${accrued}`);
+  let problems: string[] = [];
+  const warnings: string[] = [];
+  const attempts = ctx.config.mode === "live" ? (opts.retries ?? 3) : 1;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    problems = [];
+    warnings.length = 0;
+    try {
+      const lv = await verifyLedger(ctx.store);
+      problems.push(...lv.problems);
+      const accrued = await ctx.store.sumAllAccruals();
+      const paid = (await ctx.store.listPayouts({ status: ["paid"] })).filter((p) => p.kind === "reward").reduce((a, p) => a + p.amount, 0n);
+      if (paid > accrued) problems.push(`paid rewards ${paid} exceed accrued ${accrued}`);
 
-    if (ctx.config.mode === "live") {
-      const addr = ctx.config.companyWalletAddress;
-      if (!addr) {
-        problems.push("COMPANY_WALLET_ADDRESS not configured");
-      } else {
-        const wallet = await ctx.rpc.getBalance(addr);
-        let ledger = await ctx.store.accountBalance("company:");
-        if ((await ctx.store.listLedger({ journalId: "recon:opening" })).length === 0) {
-          const diff = wallet - ledger;
-          if (diff !== 0n) {
-            await post(ctx.store, "recon:opening", diff > 0n ? [dr("company:opening", diff), cr("equity:opening", diff)] : [cr("company:opening", -diff), dr("equity:opening", -diff)], now);
+      if (ctx.config.mode === "live") {
+        const addr = ctx.config.companyWalletAddress;
+        const { backfill } = await import("../indexer/indexer.js");
+        await backfill(ctx).catch((e: unknown) => warnings.push(`indexer backfill failed: ${e instanceof Error ? e.message : "unknown"}`));
+        await ctx.txSender.exclusive(async () => {
+          const wallet = await ctx.rpc.getBalance(addr);
+          let ledger = await ledgerCustodyLamports(ctx);
+          if ((await ctx.store.listLedger({ journalId: "recon:opening" })).length === 0) {
+            const diff = wallet - ledger;
+            if (diff !== 0n) {
+              await post(ctx.store, "recon:opening", diff > 0n ? [dr("company:opening", diff), cr("equity:opening", diff)] : [cr("company:opening", -diff), dr("equity:opening", -diff)], now);
+            }
+            ledger = await ledgerCustodyLamports(ctx);
           }
-          ledger = await ctx.store.accountBalance("company:");
-        }
-        const drift = wallet > ledger ? wallet - ledger : ledger - wallet;
-        r.walletLamports = wallet.toString();
-        r.ledgerLamports = ledger.toString();
-        r.driftLamports = drift.toString();
-        if (drift > ctx.config.reconToleranceLamports) problems.push(`drift ${drift} lamports exceeds tolerance ${ctx.config.reconToleranceLamports}`);
+          const drift = wallet > ledger ? wallet - ledger : ledger - wallet;
+          r.walletLamports = wallet.toString();
+          r.ledgerLamports = ledger.toString();
+          r.driftLamports = drift.toString();
+          if (drift > ctx.config.reconToleranceLamports) problems.push(`SOL drift ${drift} lamports (wallet ${wallet}, ledger ${ledger}) exceeds tolerance ${ctx.config.reconToleranceLamports}`);
+
+          const tokens: NonNullable<typeof r.tokens> = [];
+          const coins = await ctx.store.listCoins({ includeHidden: true, status: ["live", "migrating"] });
+          for (const c of coins) {
+            if (!c.mint) continue;
+            const expected = await expectedTokenCustody(ctx, c);
+            let onChain: bigint | null = null;
+            try { onChain = await ctx.rpc.tokenBalance(addr, c.mint); } catch { warnings.push(`token balance unavailable for ${c.mint}`); }
+            const d = onChain === null ? null : onChain - expected;
+            tokens.push({ coinId: c.id, mint: c.mint, onChain: onChain?.toString() ?? null, expected: expected.toString(), drift: d?.toString() ?? null });
+            if (d !== null && d < -ctx.config.reconTokenTolerance) problems.push(`token shortfall for ${c.mint}: on-chain ${onChain} < expected ${expected}`);
+            else if (d !== null && d > ctx.config.reconTokenTolerance) warnings.push(`token surplus for ${c.mint}: on-chain ${onChain} > expected ${expected} (unexpected inflow)`);
+          }
+          r.tokens = tokens;
+        });
+      } else {
+        r.walletLamports = null;
+        r.ledgerLamports = (await ctx.store.accountBalance("company:")).toString();
+        r.driftLamports = "0";
       }
-    } else {
-      r.walletLamports = null;
-      r.ledgerLamports = (await ctx.store.accountBalance("company:")).toString();
-      r.driftLamports = "0";
+    } catch (e) {
+      problems.push(`recon error: ${e instanceof Error ? e.message : "unknown"}`);
     }
-  } catch (e) {
-    problems.push(`recon error: ${e instanceof Error ? e.message : "unknown"}`);
+    if (problems.length === 0) break;
+    if (attempt < attempts) await sleep(opts.retryDelayMs ?? 5000);
   }
+  for (const w of warnings) ctx.alert(`recon warning: ${w}`);
   if (problems.length === 0) {
     r.healthy = true;
-    r.message = "ok";
+    r.message = warnings.length ? `ok (warnings: ${warnings.join("; ")})` : "ok";
     return;
   }
   r.healthy = false;
   r.message = problems.join("; ");
-  r.alerts.unshift({ at: now.toISOString(), message: r.message });
-  r.alerts.splice(50);
   await setPaused(ctx, { payouts: true, batches: true }).catch(() => undefined);
-  ctx.log.error({ problems }, "ADMIN ALERT: reconciliation failed — payouts and batches paused");
+  ctx.alert(`reconciliation failed — payouts and batches paused: ${r.message}`, { problems });
 }

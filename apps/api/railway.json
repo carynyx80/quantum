@@ -1,14 +1,13 @@
 {
   "$schema": "https://railway.com/railway.schema.json",
   "build": {
-    "builder": "NIXPACKS",
-    "buildCommand": "pnpm install --frozen-lockfile && pnpm --filter @qubit/shared build && pnpm --filter @qubit/api build",
-    "watchPatterns": ["apps/api/**", "packages/shared/**"]
+    "builder": "DOCKERFILE",
+    "dockerfilePath": "apps/api/Dockerfile",
+    "watchPatterns": ["apps/api/**", "packages/shared/**", "pnpm-lock.yaml"]
   },
   "deploy": {
-    "startCommand": "cd apps/api && (if [ -n \"$DATABASE_URL\" ]; then npx prisma db push --skip-generate || true; fi) && node dist/index.js",
     "healthcheckPath": "/health",
-    "healthcheckTimeout": 30,
+    "healthcheckTimeout": 120,
     "restartPolicyType": "ON_FAILURE",
     "restartPolicyMaxRetries": 5
   }

@@ -1,12 +1,13 @@
 "use client";
 import type { Coin, PlatformConfig, QuoteResponse } from "@qubit/shared";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, errorMessage, isAbort } from "@/lib/api";
-import { uuid } from "@/lib/crypto";
 import { bpsToPct, formatPrice, formatTokens, lamportsToSol, solToLamports, tokensToBase } from "@/lib/format";
 import { useDebounced } from "@/lib/hooks";
-import { useTxRunner } from "@/lib/useTx";
+import { useIntentFlow } from "@/lib/useIntent";
+import { CustodialNotice } from "../Custodial";
 import { IconAlert } from "../Icons";
+import { IntentStatusLine } from "../IntentStatus";
 import { useSession } from "../SessionProvider";
 import { useToast } from "../Toast";
 import { useWalletModal } from "../WalletProviders";
@@ -23,14 +24,13 @@ export function TradePanel({ coin, config, onTraded }: { coin: Coin; config: Pla
   const [quote, setQuote] = useState<QuoteResponse | null>(null);
   const [quoting, setQuoting] = useState(false);
   const [quoteErr, setQuoteErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [last, setLast] = useState<{ sig: string; simulated: boolean } | null>(null);
-  const idem = useRef<string | null>(null);
+  const flow = useIntentFlow();
+  const busy = flow.busy;
   const { session } = useSession();
   const { setOpen } = useWalletModal();
   const toast = useToast();
-  const runTx = useTxRunner();
 
   const tradable = coin.status === "live";
   const paused = config?.paused.global;
@@ -38,9 +38,10 @@ export function TradePanel({ coin, config, onTraded }: { coin: Coin; config: Pla
   const baseStr = base !== null && base > 0n ? base.toString() : null;
   const debounced = useDebounced(baseStr, 350);
 
+  const { newAttempt } = flow;
   useEffect(() => {
-    idem.current = null; // new intent -> new idempotency key
-  }, [side, baseStr, slippageBps]);
+    newAttempt(); // new order -> new idempotency key
+  }, [side, baseStr, slippageBps, newAttempt]);
 
   useEffect(() => {
     setQuote(null);
@@ -64,20 +65,22 @@ export function TradePanel({ coin, config, onTraded }: { coin: Coin; config: Pla
     setErr(null);
     if (!baseStr) return setErr(side === "buy" ? "Enter a SOL amount." : "Enter a token amount.");
     if (!quote || stale) return setErr("Wait for a fresh quote.");
-    idem.current ??= uuid();
-    setBusy(true);
+    if (busy) return;
     try {
-      const resp = await api.trade({ coinId: coin.id, side, amount: baseStr, slippageBps, idempotencyKey: idem.current });
-      const out = await runTx(resp, config?.mode !== "live");
-      if (out.signature) setLast({ sig: out.signature, simulated: out.simulated });
-      idem.current = null;
-      setAmount("");
-      toast({ kind: "success", title: side === "buy" ? "Buy submitted" : "Sell submitted", body: out.simulated ? "Paper trade (simulated)." : "Confirmed on-chain." });
-      onTraded?.();
+      const intent = await flow.run((idempotencyKey) => api.trade({ coinId: coin.id, side, amount: baseStr, slippageBps, idempotencyKey }));
+      if (!intent) return; // error shown in the status line
+      const sig = intent.settlementSignatures[0] ?? intent.paymentSignature;
+      const simulated = config?.mode !== "live";
+      if (sig) setLast({ sig, simulated });
+      if (intent.status === "settled") {
+        setAmount("");
+        toast({ kind: "success", title: side === "buy" ? "Buy settled" : "Sell settled", body: simulated ? "Paper trade (simulated)." : "Payment verified at finalized; tokens settled." });
+        onTraded?.();
+      } else {
+        toast({ kind: "error", title: `Trade ${intent.status}`, body: intent.error ?? undefined });
+      }
     } catch (e2) {
       setErr(errorMessage(e2));
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -161,16 +164,18 @@ export function TradePanel({ coin, config, onTraded }: { coin: Coin; config: Pla
 
           {session ? (
             <button className={`w-full ${side === "buy" ? "btn-primary" : "btn-ghost border-2 border-fg"}`} disabled={busy || !quote || stale || !!paused} data-testid="trade-submit">
-              {busy ? "Submitting…" : side === "buy" ? `Buy ${coin.ticker}` : `Sell ${coin.ticker}`}
+              {busy ? (flow.state.stage === "signing" ? "Approve in wallet…" : flow.state.stage === "verifying" ? "Verifying…" : "Submitting…") : side === "buy" ? `Buy ${coin.ticker}` : `Sell ${coin.ticker}`}
             </button>
           ) : (
             <button type="button" className="btn-primary w-full" onClick={() => setOpen(true)}>Connect wallet to trade</button>
           )}
           {paused && <p className="flex items-center gap-2 text-sm font-semibold"><IconAlert className="h-4 w-4" />Trading is paused by the platform.</p>}
           {err && <p role="alert" className="flex items-start gap-2 text-sm font-semibold"><IconAlert className="mt-0.5 h-4 w-4 shrink-0" />{err}</p>}
+          <IntentStatusLine state={flow.state} canResume={flow.canResume} onResume={() => void flow.resume()} testId="trade-intent" />
           {last && <p className="text-xs text-ash" data-testid="trade-result">Last trade: <TxLink sig={last.sig} simulated={last.simulated} /></p>}
         </form>
       )}
+      <CustodialNotice topic="trade" className="mt-4" />
     </Card>
   );
 }

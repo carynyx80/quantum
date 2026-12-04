@@ -1,7 +1,6 @@
 packages:
   - "apps/*"
   - "packages/*"
-  - "programs/qubit"
 allowBuilds:
   "@prisma/client": true
   "@prisma/engines": true

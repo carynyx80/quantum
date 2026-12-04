@@ -9,7 +9,8 @@ import { assertLiveMoney, liveMoneyStatus } from "../src/services/guards.js";
 import { _resetCompanyWalletCache, companySecretEnvName, hasCompanySecret } from "../src/wallet/company.js";
 import { makeApp, signIn } from "./helpers.js";
 
-const SECRET = bs58.encode(Keypair.generate().secretKey);
+const KP = Keypair.generate();
+const SECRET = bs58.encode(KP.secretKey);
 
 describe("paper/live guards & secret hygiene", () => {
   afterEach(() => { delete process.env[companySecretEnvName]; _resetCompanyWalletCache(); });
@@ -21,8 +22,8 @@ describe("paper/live guards & secret hygiene", () => {
   });
 
   it("live mode requires secret AND healthy recon", async () => {
-    const t = await makeApp({ MODE: "live" });
-    expect(liveMoneyStatus(t.ctx).reason).toMatch(/secret/);
+    const t = await makeApp({ MODE: "live", COMPANY_WALLET_ADDRESS: KP.publicKey.toBase58() });
+    expect(liveMoneyStatus(t.ctx).reason).toMatch(/SECRET_KEY not configured/);
     process.env[companySecretEnvName] = SECRET;
     _resetCompanyWalletCache();
     expect(hasCompanySecret()).toBe(true);

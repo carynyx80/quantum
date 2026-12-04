@@ -1,12 +1,12 @@
 import { Prisma, PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { CloneStatus, CoinStatus, LaunchStep, LaunchType, WithdrawalStatus } from "@qubit/shared";
+import type { CloneStatus, CoinStatus, IntentKind, IntentStatus, LaunchStep, LaunchType, WithdrawalStatus } from "@qubit/shared";
 import { assertBalanced } from "./memory.js";
 import { UniqueViolation, type Store } from "./store.js";
 import type {
   AccrualRec, AdminConfigData, BatchRec, CoinPatch, CoinQuery, CoinRec, CommitRec, CursorRec, HolderRec,
-  LaunchRec, LedgerEntryRec, LedgerLine, NonceRec, PairRec, PayoutRec, PayoutStatus, TradeRec, TradeSource, VaultRec, WithdrawalRec,
+  IntentMeta, IntentPatch, IntentRec, LaunchRec, LedgerEntryRec, LedgerLine, NonceRec, PairRec, PayoutRec, PayoutStatus, PayoutKind, TradeRec, TradeSource, VaultRec, WithdrawalRec,
 } from "./types.js";
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -63,7 +63,21 @@ const launchFrom = (l: Prisma.LaunchGetPayload<object>): LaunchRec => ({
 });
 const tradeFrom = (t: Prisma.TradeGetPayload<object>): TradeRec => ({ ...t, side: t.side as "buy" | "sell", source: t.source as TradeSource });
 const wFrom = (w: Prisma.VaultWithdrawalGetPayload<object>): WithdrawalRec => ({ ...w, asset: w.asset as "token" | "sol", status: w.status as WithdrawalStatus });
-const payoutFrom = (p: Prisma.PayoutGetPayload<object>): PayoutRec => ({ ...p, status: p.status as PayoutStatus });
+const payoutFrom = (p: Prisma.PayoutGetPayload<object>): PayoutRec => ({ ...p, status: p.status as PayoutStatus, kind: p.kind as PayoutKind, asset: p.asset as "sol" | "token" });
+const metaZ = z.object({
+  side: z.enum(["buy", "sell"]).optional(), launchId: z.string().optional(), devBuyLamports: z.string().optional(), launchFeeLamports: z.string().optional(),
+  mint: z.string().optional(), paymentSlot: z.number().optional(), paymentBlockTime: z.number().nullable().optional(), late: z.boolean().optional(),
+});
+const intentFrom = (i: Prisma.IntentGetPayload<object>): IntentRec => ({
+  ...i, kind: i.kind as IntentKind, status: i.status as IntentStatus, payAsset: i.payAsset as "sol" | "token",
+  settlementSignatures: z.array(z.string()).parse(i.settlementSignatures), meta: metaZ.parse(i.meta) as IntentMeta,
+});
+const intentPatchTo = (p: IntentPatch): Prisma.IntentUpdateManyMutationInput => ({
+  ...(p.paymentSignature !== undefined ? { paymentSignature: p.paymentSignature } : {}),
+  ...(p.error !== undefined ? { error: p.error } : {}),
+  ...(p.settlementSignatures ? { settlementSignatures: toJson(p.settlementSignatures) } : {}),
+  ...(p.meta ? { meta: toJson(p.meta) } : {}),
+});
 
 export class PrismaStore implements Store {
   readonly kind = "prisma" as const;
@@ -124,11 +138,36 @@ export class PrismaStore implements Store {
   async insertLaunch(l: LaunchRec) {
     await uniq("idempotencyKey", this.db.launch.create({ data: { ...l, steps: toJson(l.steps), unsignedTxs: toJson(l.unsignedTxs) } }));
   }
-  async updateLaunch(id: string, patch: Partial<Pick<LaunchRec, "steps" | "unsignedTxs">>) {
+  async getLaunchByCoin(coinId: string) { const l = await this.db.launch.findUnique({ where: { coinId } }); return l ? launchFrom(l) : null; }
+  async updateLaunch(id: string, patch: Partial<Pick<LaunchRec, "steps" | "unsignedTxs" | "intentId">>) {
     return launchFrom(await this.db.launch.update({
       where: { id },
-      data: { ...(patch.steps ? { steps: toJson(patch.steps) } : {}), ...(patch.unsignedTxs ? { unsignedTxs: toJson(patch.unsignedTxs) } : {}) },
+      data: {
+        ...(patch.steps ? { steps: toJson(patch.steps) } : {}), ...(patch.unsignedTxs ? { unsignedTxs: toJson(patch.unsignedTxs) } : {}),
+        ...(patch.intentId !== undefined ? { intentId: patch.intentId } : {}),
+      },
     }));
+  }
+
+  async insertIntent(i: IntentRec) {
+    await uniq("idempotencyKey", this.db.intent.create({ data: { ...i, settlementSignatures: toJson(i.settlementSignatures), meta: toJson(i.meta) } }));
+  }
+  async getIntent(id: string) { const i = await this.db.intent.findUnique({ where: { id } }); return i ? intentFrom(i) : null; }
+  async getIntentByKey(key: string) { const i = await this.db.intent.findUnique({ where: { idempotencyKey: key } }); return i ? intentFrom(i) : null; }
+  async getIntentByPaymentSig(sig: string) { const i = await this.db.intent.findUnique({ where: { paymentSignature: sig } }); return i ? intentFrom(i) : null; }
+  async transitionIntent(id: string, from: IntentRec["status"][], to: IntentRec["status"], patch: IntentPatch = {}) {
+    const r = await uniq("paymentSignature", this.db.intent.updateMany({ where: { id, status: { in: from } }, data: { ...intentPatchTo(patch), status: to, updatedAt: new Date() } }));
+    if (r.count !== 1) return null;
+    return this.getIntent(id);
+  }
+  async updateIntent(id: string, patch: IntentPatch) {
+    return intentFrom(await uniq("paymentSignature", this.db.intent.update({ where: { id }, data: { ...intentPatchTo(patch), updatedAt: new Date() } })));
+  }
+  async listIntents(q: { status?: IntentRec["status"][]; expiresBefore?: Date }) {
+    return (await this.db.intent.findMany({
+      where: { ...(q.status ? { status: { in: q.status } } : {}), ...(q.expiresBefore ? { expiresAt: { lt: q.expiresBefore } } : {}) },
+      orderBy: { createdAt: "asc" }, take: 1000,
+    })).map(intentFrom);
   }
 
   async insertBatch(b: BatchRec) { await uniq("coinId", this.db.batch.create({ data: b })); }
@@ -211,6 +250,7 @@ export class PrismaStore implements Store {
     return (r._sum.debit ?? 0n) - (r._sum.credit ?? 0n);
   }
 
+  async getPayout(id: string) { const p = await this.db.payout.findUnique({ where: { id } }); return p ? payoutFrom(p) : null; }
   async getPayoutByKey(key: string) { const p = await this.db.payout.findUnique({ where: { idempotencyKey: key } }); return p ? payoutFrom(p) : null; }
   async insertPayout(p: PayoutRec) { await uniq("idempotencyKey", this.db.payout.create({ data: p })); }
   async transitionPayout(id: string, from: PayoutStatus, to: PayoutStatus, patch?: Partial<Pick<PayoutRec, "signature" | "error" | "attempts">>) {
@@ -236,6 +276,8 @@ export class PrismaStore implements Store {
   async markSignatureProcessed(sig: string, slot: number) {
     try { await this.db.processedSignature.create({ data: { signature: sig, slot, processedAt: new Date() } }); return true; } catch (e) { if (isUnique(e)) return false; throw e; }
   }
+
+  async hasProcessedSignature(sig: string) { return (await this.db.processedSignature.findUnique({ where: { signature: sig } })) !== null; }
 
   async getAdminConfig(): Promise<AdminConfigData | null> {
     const r = await this.db.adminConfig.findUnique({ where: { id: "singleton" } });

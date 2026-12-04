@@ -1,6 +1,6 @@
 import type {
   AccrualRec, AdminConfigData, BatchRec, CoinPatch, CoinQuery, CoinRec, CommitRec, CursorRec, HolderRec,
-  LaunchRec, LedgerEntryRec, LedgerLine, NonceRec, PairRec, PayoutRec, PayoutStatus, TradeRec, VaultRec, WithdrawalRec,
+  IntentPatch, IntentRec, LaunchRec, LedgerEntryRec, LedgerLine, NonceRec, PairRec, PayoutRec, PayoutStatus, TradeRec, VaultRec, WithdrawalRec,
 } from "./types.js";
 
 export class UniqueViolation extends Error {
@@ -33,7 +33,18 @@ export interface Store {
   getLaunchByKey(key: string): Promise<LaunchRec | null>;
   getLaunch(id: string): Promise<LaunchRec | null>;
   insertLaunch(l: LaunchRec): Promise<void>; // throws UniqueViolation("idempotencyKey")
-  updateLaunch(id: string, patch: Partial<Pick<LaunchRec, "steps" | "unsignedTxs">>): Promise<LaunchRec>;
+  getLaunchByCoin(coinId: string): Promise<LaunchRec | null>;
+  updateLaunch(id: string, patch: Partial<Pick<LaunchRec, "steps" | "unsignedTxs" | "intentId">>): Promise<LaunchRec>;
+
+  // intents (two-step payments into the company wallet)
+  insertIntent(i: IntentRec): Promise<void>; // throws UniqueViolation("idempotencyKey")
+  getIntent(id: string): Promise<IntentRec | null>;
+  getIntentByKey(key: string): Promise<IntentRec | null>;
+  getIntentByPaymentSig(sig: string): Promise<IntentRec | null>;
+  /** compare-and-set; returns null if current status not in `from`; throws UniqueViolation("paymentSignature") */
+  transitionIntent(id: string, from: IntentRec["status"][], to: IntentRec["status"], patch?: IntentPatch): Promise<IntentRec | null>;
+  updateIntent(id: string, patch: IntentPatch): Promise<IntentRec>;
+  listIntents(q: { status?: IntentRec["status"][]; expiresBefore?: Date }): Promise<IntentRec[]>;
 
   // superposition
   insertBatch(b: BatchRec): Promise<void>;
@@ -78,6 +89,7 @@ export interface Store {
   accountBalance(accountPrefix: string): Promise<bigint>; // sum(debit - credit) over accounts with prefix
 
   // payouts & rewards
+  getPayout(id: string): Promise<PayoutRec | null>;
   getPayoutByKey(key: string): Promise<PayoutRec | null>;
   insertPayout(p: PayoutRec): Promise<void>; // throws UniqueViolation("idempotencyKey")
   /** compare-and-set status transition; returns null if current status != from */
@@ -91,6 +103,7 @@ export interface Store {
   getCursor(id: string): Promise<CursorRec | null>;
   setCursor(c: CursorRec): Promise<void>;
   markSignatureProcessed(sig: string, slot: number): Promise<boolean>; // false if already processed
+  hasProcessedSignature(sig: string): Promise<boolean>;
 
   // admin / auth
   getAdminConfig(): Promise<AdminConfigData | null>;

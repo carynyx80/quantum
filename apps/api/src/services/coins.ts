@@ -6,7 +6,7 @@ import type { Ctx } from "../context.js";
 import { fmtPrice } from "../lib/util.js";
 import type { BatchRec, CoinRec, TradeRec, WithdrawalRec } from "../store/types.js";
 import type { Store } from "../store/store.js";
-import { vaultAddress } from "./chain.js";
+import { custodyId } from "./solana.js";
 
 export const curveOf = (c: CoinRec): CurveState => ({
   virtualSol: c.virtualSol, virtualToken: c.virtualToken, realSol: c.realSol, realToken: c.realToken, complete: c.complete,
@@ -106,7 +106,7 @@ export async function refreshScore(ctx: Ctx, coinId: string, store: Store = ctx.
   const c = await store.getCoin(coinId);
   if (!c) return null;
   const vault = await store.getVault(coinId);
-  const vaultAddr = vault?.address ?? vaultAddress(ctx, coinId).toBase58();
+  const vaultAddr = vault?.address ?? custodyId(coinId);
   const hs = (await store.listHolders(coinId)).filter((h) => h.wallet !== vaultAddr);
   const circulating = hs.reduce((a, h) => a + h.amount, 0n);
   const sorted = [...hs].sort((a, b) => (b.amount > a.amount ? 1 : -1));
@@ -118,7 +118,7 @@ export async function refreshScore(ctx: Ctx, coinId: string, store: Store = ctx.
   const score = computeQuantumScore({
     // nothing bought by dev => nothing unsealed
     devFundsSealedPct: c.devTokens === 0n ? 1 : ratio(vault?.tokenBalance ?? 0n, c.devTokens),
-    // curve liquidity is program-owned (locked) until migration
+    // curve liquidity sits in company custody (ledger-locked) until migration
     liquidityLockedPct: c.status === "failed" || c.status === "pending" ? 0 : 1,
     mintAuthorityRevoked: c.mintAuthorityRevoked,
     freezeAuthorityRevoked: c.freezeAuthorityRevoked,

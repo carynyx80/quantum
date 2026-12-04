@@ -32,7 +32,7 @@ function ModePill() {
     <span
       data-testid="mode-pill"
       className={`inline-flex h-7 items-center gap-2 rounded-full px-3 text-[10px] font-semibold uppercase tracking-[0.14em] ${live ? "bg-fg text-black" : "border border-dashed border-fg/40 text-fg"}`}
-      title={live ? "Real transactions on-chain" : "Paper mode: transactions are simulated"}
+      title={live ? "Live: real payments to the QUBIT company wallet (custodial, off-chain)" : "Paper mode: transactions are simulated"}
     >
       {live ? "Live" : "Paper"}
       <span className={live ? "text-black/60" : "text-ash"}>·</span>

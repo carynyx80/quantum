@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { VaultSummary, WithdrawalRow } from "@/components/app/coin/VaultPanel";
 import { useConfig } from "@/components/app/ConfigProvider";
+import { CustodialNotice } from "@/components/app/Custodial";
 import { IconAlert, IconDownload, IconUpload } from "@/components/app/Icons";
 import { useSession } from "@/components/app/SessionProvider";
 import { useToast } from "@/components/app/Toast";
@@ -57,7 +58,7 @@ function RequestWithdrawal({ vault, onDone }: { vault: VaultView; onDone: (w: Va
       const seed = wots.fromHex(key.seedHex);
       const nextHash = wots.pubkeyHash(seed, key.keyIndex + 1);
       const vaultBytes = bs58.decode(vault.address);
-      // nonce = the vault's on-chain withdrawal nonce
+      // nonce = the vault's withdrawal nonce (tracked by the QUBIT service)
       const nonce = BigInt(vault.withdrawalNonce);
       const msg = wots.withdrawalMessage(vaultBytes, nonce, amt, asset === "sol" ? 1 : 0, nextHash);
       const sig = wots.sign(seed, key.keyIndex, msg);
@@ -228,6 +229,7 @@ export default function VaultsPage() {
   return (
     <div>
       <PageHeader title="Vaults" subtitle="Your dev allocation and creator fees, sealed by a post-quantum Winternitz key and a public timelock." />
+      <CustodialNotice topic="vault" className="mb-4" />
       {!wallet ? (
         <NeedWallet what="manage your vaults" />
       ) : !session ? (

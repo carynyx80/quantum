@@ -1,6 +1,37 @@
+import { SystemProgram, Transaction } from "@solana/web3.js";
 // Runtime import from source (the dist ESM uses `export * as`, which the test transpiler rejects).
 import { SIDEBAR_ITEMS } from "../../../packages/shared/src/constants";
-import { connectAndSignIn, expect, makeCoin, pushWs, test, TEST_PNG } from "./fixtures";
+import { MEMO_PROGRAM_ID, memoForIntent } from "../../../packages/shared/src/intents";
+import { COMPANY_WALLET, connectAndSignIn, expect, FAKE_SEND_SIG, LIVE_CONFIG, makeCoin, pushWs, test, TEST_PNG, type MockState } from "./fixtures";
+import type { Page } from "@playwright/test";
+
+/** Decode the txs the fake wallet was asked to sign + send. */
+async function sentTxs(page: Page): Promise<Transaction[]> {
+  const sent = await page.evaluate(() => (window as unknown as { __qubitSent?: string[] }).__qubitSent ?? []);
+  return sent.map((b64) => Transaction.from(Buffer.from(b64, "base64")));
+}
+
+function expectPaymentTx(tx: Transaction, memo: string, lamports: bigint) {
+  const m = tx.instructions.find((ix) => ix.programId.toBase58() === MEMO_PROGRAM_ID);
+  expect(m?.data.toString("utf8")).toBe(memo);
+  const transfer = tx.instructions.find((ix) => ix.programId.equals(SystemProgram.programId));
+  expect(transfer?.keys[1]?.pubkey.toBase58()).toBe(COMPANY_WALLET);
+  expect(transfer?.data.readBigUInt64LE(4)).toBe(lamports);
+}
+
+async function fillLaunchForm(page: Page) {
+  await page.getByLabel("Name", { exact: true }).fill("Quantum Cat");
+  await page.getByLabel("Ticker", { exact: true }).fill("QCAT");
+  await expect(page.getByText("$QCAT looks original.")).toBeVisible();
+  await page.getByTestId("image-input").setInputFiles({ name: "cat.png", mimeType: "image/png", buffer: TEST_PNG });
+  await page.getByTestId("crop-confirm").click();
+  await expect(page.getByAltText("Coin image preview")).toBeVisible();
+  await Promise.all([page.waitForEvent("download"), page.getByTestId("download-keyfile").click()]);
+}
+
+const goLive = (api: MockState) => {
+  api.config = LIVE_CONFIG;
+};
 
 test.describe("marketing entry", () => {
   test("homepage shows the headline", async ({ page, api }) => {
@@ -148,6 +179,7 @@ test.describe("superposition", () => {
     await page.getByLabel("Commit SOL").fill("0.5");
     await page.getByTestId("commit-submit").click();
     await expect(page.getByTestId("commit-total")).toHaveText("3.5 SOL");
+    await expect(page.getByTestId("commit-intent")).toHaveAttribute("data-status", "settled");
 
     const batch = { ...api.batches.sp1!, collapsedAt: new Date().toISOString(), clearingPriceSol: "0.0000000312" };
     api.batches.sp1 = batch;
@@ -169,10 +201,86 @@ test.describe("trading", () => {
     await expect(page.getByTestId("impact-warning")).toHaveCount(0);
     await page.getByTestId("trade-submit").click();
     await expect(page.getByTestId("trade-result")).toContainText("simulated");
+    await expect(page.getByTestId("trade-intent")).toHaveAttribute("data-status", "settled");
+    await expect(page.getByTestId("trade-intent")).toContainText("paper · simulated");
+    await expect(page.getByTestId("custodial-notice").first()).toContainText("held by the company wallet");
     const trade = api.requests.find((r) => r.path === "/v1/trade")?.body as Record<string, unknown>;
     expect(trade).toMatchObject({ coinId: "live1", side: "buy", amount: "100000000", slippageBps: 100 });
 
     await page.getByTestId("trade-amount").fill("6");
     await expect(page.getByTestId("impact-warning")).toBeVisible();
+  });
+});
+
+test.describe("live intents (custodial)", () => {
+  test("live trade: sign payment tx -> intentConfirm -> poll -> settled", async ({ page, api }) => {
+    goLive(api);
+    await page.goto("/app/coin/live1");
+    await expect(page.getByTestId("mode-pill")).toHaveText(/Live/i);
+    const notice = page.getByTestId("trade-panel").getByTestId("custodial-notice");
+    await expect(notice).toContainText("QUBIT runs off-chain");
+    await expect(notice.getByRole("link")).toHaveAttribute("href", new RegExp(`solscan\\.io/account/${COMPANY_WALLET}`));
+    await connectAndSignIn(page);
+    await page.getByTestId("trade-amount").fill("0.1");
+    await expect(page.getByTestId("quote-out")).toContainText("3,500,000 PHOT");
+
+    // double-click must never create two intents
+    await page.getByTestId("trade-submit").dblclick();
+    const status = page.getByTestId("trade-intent");
+    await expect(status).toHaveAttribute("data-status", "verifying");
+    await expect(status).toContainText("Verifying on-chain (finalized)");
+    await expect(status).toHaveAttribute("data-status", "settled", { timeout: 20_000 });
+    await expect(status).toContainText("Settled");
+
+    expect(api.requests.filter((r) => r.method === "POST" && r.path === "/v1/trade")).toHaveLength(1);
+    const intentId = Object.keys(api.intents)[0]!;
+    const confirm = api.requests.filter((r) => r.path === `/v1/intents/${intentId}/confirm`);
+    expect(confirm).toHaveLength(1);
+    expect(confirm[0]!.body).toEqual({ signature: FAKE_SEND_SIG });
+    expect(api.requests.filter((r) => r.method === "GET" && r.path === `/v1/intents/${intentId}`).length).toBeGreaterThanOrEqual(2);
+
+    // Solscan links for payment + settlement
+    const links = status.getByRole("link");
+    await expect(links).toHaveCount(2);
+    await expect(links.first()).toHaveAttribute("href", `https://solscan.io/tx/${FAKE_SEND_SIG}?cluster=devnet`);
+    await expect(links.nth(1)).toHaveAttribute("href", /solscan\.io\/tx\/SETTLE/);
+
+    // the wallet signed exactly the server-built payment: SOL transfer to the company wallet + memo
+    const txs = await sentTxs(page);
+    expect(txs).toHaveLength(1);
+    expectPaymentTx(txs[0]!, memoForIntent(intentId), 100_000_000n);
+  });
+
+  test("live launch: balance check blocks submit", async ({ page, api }) => {
+    goLive(api);
+    api.balanceLamports = 1_000_000; // 0.001 SOL
+    await page.goto("/app/launch");
+    await connectAndSignIn(page);
+    await expect(page.getByTestId("insufficient-balance")).toBeVisible();
+    await expect(page.getByTestId("launch-submit")).toBeDisabled();
+  });
+
+  test("live launch: mainnet confirmation, one payment, company wallet finishes setup", async ({ page, api }) => {
+    goLive(api);
+    await page.goto("/app/launch");
+    await connectAndSignIn(page);
+    await fillLaunchForm(page);
+    await expect(page.getByTestId("cost-breakdown")).toContainText("0.03 SOL"); // 0.02 fee + 0.01 buffer
+    await page.getByTestId("launch-submit").click();
+    const confirmStep = page.getByTestId("launch-confirm-step");
+    await expect(confirmStep).toContainText(`You are sending 0.02 SOL on devnet to ${COMPANY_WALLET.slice(0, 4)}…${COMPANY_WALLET.slice(-4)}`);
+    expect(api.requests.some((r) => r.path === "/v1/launches")).toBe(false); // nothing sent before confirming
+    await page.getByTestId("launch-confirm").click();
+
+    await expect(page.getByTestId("launch-success")).toBeVisible({ timeout: 30_000 });
+    for (const id of ["upload", "finalize", "create_mint", "init_curve", "init_vault", "dev_buy"]) {
+      await expect(page.getByTestId(`step-${id}`)).toHaveAttribute("data-status", "done");
+    }
+    await expect(page.getByTestId("step-finalize").getByRole("link")).toHaveAttribute("href", `https://solscan.io/tx/${FAKE_SEND_SIG}?cluster=devnet`);
+    const confirm = api.requests.find((r) => r.path === "/v1/launches/launch_new1/confirm");
+    expect(confirm?.body).toEqual({ step: "finalize", signature: FAKE_SEND_SIG });
+    const txs = await sentTxs(page);
+    expect(txs).toHaveLength(1);
+    expectPaymentTx(txs[0]!, memoForIntent("launch_new1"), 20_000_000n);
   });
 });

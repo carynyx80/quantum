@@ -13,7 +13,30 @@ export const STEP_LABEL: Record<LaunchStepId, string> = {
   finalize: "Finalize",
 };
 
-export function LaunchStepper({ steps, simulated, onRetry, retrying }: { steps: LaunchStep[]; simulated: boolean; onRetry: (id: LaunchStepId) => void; retrying: boolean }) {
+/** Live (custodial) order: one payment first, then the company wallet sets the coin up asynchronously. */
+export const LIVE_STEP_ORDER: LaunchStepId[] = ["upload", "finalize", "create_mint", "init_curve", "init_vault", "dev_buy"];
+export const LIVE_STEP_LABEL: Record<LaunchStepId, string> = {
+  upload: "Upload image + metadata",
+  finalize: "Pay launch fee + dev buy (verified at finalized)",
+  create_mint: "Company wallet creates mint + metadata",
+  init_curve: "Mint fixed supply + revoke mint/freeze authority",
+  init_vault: "Open dev vault (service-enforced timelock)",
+  dev_buy: "Dev buy credited to vault",
+};
+
+export function LaunchStepper({
+  steps,
+  simulated,
+  onRetry,
+  retrying,
+  labels = STEP_LABEL,
+}: {
+  steps: LaunchStep[];
+  simulated: boolean;
+  onRetry: (id: LaunchStepId) => void;
+  retrying: boolean;
+  labels?: Record<LaunchStepId, string>;
+}) {
   return (
     <ol className="space-y-2" data-testid="launch-stepper">
       {steps.map((s, i) => (
@@ -26,7 +49,7 @@ export function LaunchStepper({ steps, simulated, onRetry, retrying }: { steps: 
             {s.status === "done" ? <IconCheck className="h-3.5 w-3.5" /> : s.status === "error" ? <IconAlert className="h-3.5 w-3.5" /> : i + 1}
           </span>
           <div className="min-w-0 flex-1">
-            <p className={`text-sm ${s.status === "idle" ? "text-ash" : "font-medium"}`}>{STEP_LABEL[s.id]}</p>
+            <p className={`text-sm ${s.status === "idle" ? "text-ash" : "font-medium"}`}>{labels[s.id]}</p>
             {s.status === "running" && <p className="text-xs text-ash">Working…</p>}
             {s.signature && <p className="mt-0.5 text-xs"><TxLink sig={s.signature} simulated={simulated} /></p>}
             {s.status === "error" && <p className="mt-0.5 break-words text-xs font-semibold">{s.error ?? "Step failed"}</p>}

@@ -10,9 +10,10 @@ export const WS_URL = trimSlash(
 );
 
 const rawCluster = process.env.NEXT_PUBLIC_SOLANA_CLUSTER ?? process.env.NEXT_PUBLIC_CLUSTER;
-export const CLUSTER: Cluster = rawCluster === "mainnet-beta" ? "mainnet-beta" : "devnet";
+/** Defaults to mainnet-beta; only an explicit "devnet" switches clusters. */
+export const CLUSTER: Cluster = rawCluster === "devnet" ? "devnet" : "mainnet-beta";
 
-/** Optional custom RPC; falls back to clusterApiUrl(CLUSTER). */
+/** Optional custom RPC (recommended on mainnet); falls back to clusterApiUrl(CLUSTER). */
 export const RPC_URL: string | undefined = process.env.NEXT_PUBLIC_RPC_URL || undefined;
 
 export const AUDITED = process.env.NEXT_PUBLIC_AUDITED === "true";

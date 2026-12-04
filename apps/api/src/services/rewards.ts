@@ -41,10 +41,10 @@ export async function qubitBalance(ctx: Ctx, wallet: string): Promise<bigint | n
 
 async function owed(s: Store, wallet: string) {
   const accrued = await s.sumAccruals(wallet);
-  const payouts = await s.listPayouts({ wallet });
-  const paid = payouts.filter((p) => p.status === "paid").reduce((a, p) => a + p.lamports, 0n);
+  const payouts = (await s.listPayouts({ wallet })).filter((p) => p.kind === "reward");
+  const paid = payouts.filter((p) => p.status === "paid").reduce((a, p) => a + p.amount, 0n);
   // pending/sending/failed payouts still reserve their amount (failed requires admin review — never auto re-paid)
-  const reserved = payouts.filter((p) => p.status !== "paid").reduce((a, p) => a + p.lamports, 0n);
+  const reserved = payouts.filter((p) => p.status !== "paid").reduce((a, p) => a + p.amount, 0n);
   return { accrued, paid, claimable: accrued - paid - reserved };
 }
 
@@ -113,7 +113,7 @@ export async function claim(ctx: Ctx, wallet: string, idempotencyKey: string): P
       const o = await owed(s, wallet);
       if (o.claimable <= 0n) throw new HttpError(409, "nothing_to_claim", "nothing to claim");
       const now = ctx.now();
-      const p: PayoutRec = { id: randomUUID(), idempotencyKey, wallet, lamports: o.claimable, status: "pending", signature: null, attempts: 0, error: null, createdAt: now, updatedAt: now };
+      const p: PayoutRec = newPayout({ idempotencyKey, wallet, kind: "reward", asset: "sol", mint: null, amount: o.claimable, ref: null }, now);
       await s.insertPayout(p);
       return { p, fresh: true };
     }),
@@ -126,7 +126,18 @@ export async function claim(ctx: Ctx, wallet: string, idempotencyKey: string): P
   return payout.p;
 }
 
-/** ledger entry when a payout is confirmed paid */
-export async function bookPayout(ctx: Ctx, s: Store, p: PayoutRec, at: Date): Promise<void> {
-  await post(s, `payout:${p.id}`, [cr(A.payable(p.wallet), p.lamports, "payout"), dr(A.user(p.wallet), p.lamports, "reward received")], at);
+export function newPayout(p: Pick<PayoutRec, "idempotencyKey" | "wallet" | "kind" | "asset" | "mint" | "amount" | "ref">, now: Date): PayoutRec {
+  return { id: randomUUID(), ...p, status: "pending", signature: null, attempts: 0, error: null, createdAt: now, updatedAt: now };
+}
+
+/**
+ * Insert a payout idempotently inside a store tx (same idempotencyKey => the existing row, never a second payout).
+ * Returns the row and whether it is new (only new rows need enqueueing).
+ */
+export async function ensurePayout(s: Store, p: Pick<PayoutRec, "idempotencyKey" | "wallet" | "kind" | "asset" | "mint" | "amount" | "ref">, now: Date): Promise<{ payout: PayoutRec; fresh: boolean }> {
+  const prior = await s.getPayoutByKey(p.idempotencyKey);
+  if (prior) return { payout: prior, fresh: false };
+  const rec = newPayout(p, now);
+  await s.insertPayout(rec);
+  return { payout: rec, fresh: true };
 }

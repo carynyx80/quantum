@@ -23,7 +23,7 @@ export function Footer() {
         </nav>
       </div>
       <p className="mx-auto mt-8 max-w-6xl text-xs leading-relaxed text-ash">
-        QUBIT is experimental software on Solana. Nothing here is financial advice. Programs are unaudited unless stated otherwise.
+        QUBIT is experimental, custodial software on Solana: it runs off-chain and funds are held by the QUBIT company wallet. Nothing here is financial advice. Unaudited unless stated otherwise.
       </p>
     </footer>
   );

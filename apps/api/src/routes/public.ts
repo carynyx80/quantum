@@ -1,39 +1,97 @@
+/**
+ * QUBIT public REST routes. LIVE = OFF-CHAIN CUSTODIAL mode on Solana mainnet-beta: the company wallet
+ * (PlatformConfig.companyWallet) custodies curve tokens, batch SOL and dev vaults. No custom program.
+ *
+ * Response shapes (types from @qubit/shared; "+" = extra fields beyond the shared type):
+ *
+ * GET  /health -> { ok: true, mode, live: boolean, liveReason: string, cluster, companyWallet, store, queue,
+ *                   degraded, storeUp, recon: { healthy, lastRunAt }, time }
+ *      Always 200 (also when COMPANY_WALLET_SECRET_KEY is unset: live:false, read endpoints keep working).
+ * GET  /v1/config -> PlatformConfig + { live, liveReason, custody: "company_wallet", minPaymentLamports,
+ *                   migration: { automated: false, note } }
+ *      programId = "" (no program). launchFeeLamports is never below the on-chain launch cost in live mode.
+ *
+ * POST /v1/trade {coinId, side, amount, slippageBps, idempotencyKey}            -> IntentResponse
+ * POST /v1/superposition/commit {coinId, lamports, idempotencyKey}             -> IntentResponse
+ *      paper: { intent: {status:"settled", paymentSignature:"paper_…", settlementSignatures:["paper_…"]}, simulated:true }
+ *      live:  { intent: {status:"awaiting_payment", expiresAt}, unsignedTx: base64, simulated:false }
+ *             unsignedTx = ComputeBudget + [buy only: createATAIdempotent(buyer)] + transfer to company
+ *             (SOL for buy/commit; SPL transferChecked user ATA -> company ATA for sell) + Memo `qubit:v1:<intentId>`.
+ *      Same idempotencyKey => same intent (live: a fresh unsignedTx while still payable). 503 code "live_refused"
+ *      when live mode is refused (secret missing/mismatch, recon unhealthy, no durable store).
+ * GET  /v1/intents/:id -> Intent
+ * POST /v1/intents/:id/confirm {signature} (session = intent wallet) -> Intent
+ *      Usually "settled" (or "refunded" with intent.error = human-readable reason, e.g. slippage exceeded).
+ *      409 code "not_finalized" while the tx is not finalized yet (client retries); 400 "payment_invalid"
+ *      (wrong signer/destination/amount/memo); 409 "signature_reused" / "already_paid".
+ *      settlementSignatures fill in as company payouts FINALIZE (poll GET /v1/intents/:id).
+ *
+ * POST /v1/launches CreateLaunchRequest -> CreateLaunchResponse + { intent?: Intent }
+ *      live: coin.status "pending", unsignedTxs = [ONE payment tx (launch fee + dev buy) to the company wallet],
+ *            steps: upload done, the rest idle. Re-POST with the same key returns current state (fresh tx while payable).
+ * POST /v1/launches/:id/confirm {step:"finalize", signature} -> same shape. 409 "not_finalized" until finalized.
+ *      Once paid: finalize step "done" (signature = payment). Then the company wallet runs create_mint ->
+ *      init_curve (metadata + fixed supply) -> init_vault (revoke mint+freeze) -> dev_buy, streaming coin.updated;
+ *      coin -> "live" (standard) / "superposition" immediately (mint created only at collapse) / "failed".
+ * POST /v1/vaults/:coinId/withdrawals/:wid/execute -> VaultWithdrawal (no unsignedTx; the company wallet pays out,
+ *      signature filled once finalized). Vault.address = base58(coinIdBytes(coinId)) — a custody ID, not an account.
+ * POST /v1/rewards/claim {idempotencyKey} -> { payout: Payout + {kind, asset, mint} }
+ */
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { API, type Candle, type Coin, type PlatformConfig } from "@qubit/shared";
+import { handleSignature } from "../indexer/indexer.js";
 import type { Ctx } from "../context.js";
 import { HttpError } from "../lib/util.js";
-import { parseHeliusPayload, processTransaction } from "../indexer/indexer.js";
+import { parseHeliusPayload } from "../indexer/indexer.js";
 import { createNonce, readSession, requireSession, setSession, verifySignIn, SESSION_COOKIE } from "../services/auth.js";
 import { cloneCheck, normalizeTicker, rank } from "../services/clone.js";
 import { holdersOf, toBatch, toCoin, toTrade } from "../services/coins.js";
-import { effective } from "../services/guards.js";
+import { effective, liveIdentityStatus, liveMoneyStatus } from "../services/guards.js";
+import { confirmIntent, toIntent } from "../services/intents.js";
 import { confirmLaunchStep, createLaunch } from "../services/launch.js";
 import { claim, rewardsSummary } from "../services/rewards.js";
 import { stats } from "../services/stats.js";
-import { claimFillTx, commit, toCommit } from "../services/superposition.js";
+import { commit, toCommit } from "../services/superposition.js";
 import { quote, trade } from "../services/trading.js";
 import { handleUpload, type LocalFiles } from "../services/upload.js";
 import { cancelWithdrawal, executeWithdrawal, getVault, requestWithdrawal } from "../services/vault.js";
 import type { PayoutRec } from "../store/types.js";
-import { companyPublicKey } from "../wallet/company.js";
 
 const strict = { rateLimit: { max: 30, timeWindow: "1 minute" } };
 
+/** `lamports` = amount in base units (lamports for asset "sol", token base units for asset "token") */
 export const toPayout = (p: PayoutRec) => ({
-  id: p.id, wallet: p.wallet, lamports: p.lamports.toString(), status: p.status, signature: p.signature,
+  id: p.id, wallet: p.wallet, lamports: p.amount.toString(), status: p.status, signature: p.signature,
   createdAt: p.createdAt.toISOString(), updatedAt: p.updatedAt.toISOString(), error: p.error,
+  kind: p.kind, asset: p.asset, mint: p.mint,
 });
 
-export async function platformConfig(ctx: Ctx): Promise<PlatformConfig> {
+export const MIGRATION_NOTE = "Raydium/Meteora pool creation is NOT implemented. When a bonding curve sells out the coin is marked 'migrating' and listed for admins (GET /v1/admin/migrations); trading on the curve stops and no pool is created automatically.";
+
+export type PublicConfig = PlatformConfig & {
+  live: boolean; liveReason: string; custody: "company_wallet" | "simulated"; minPaymentLamports: string;
+  migration: { automated: false; note: string };
+};
+
+/** live state for /health and /v1/config: identity + recon (live:false whenever live money would be refused) */
+export function liveState(ctx: Ctx): { live: boolean; liveReason: string } {
+  const st = ctx.config.mode === "live" ? liveMoneyStatus(ctx) : liveIdentityStatus(ctx);
+  return { live: ctx.config.mode === "live" && st.ok, liveReason: st.reason };
+}
+
+export async function platformConfig(ctx: Ctx): Promise<PublicConfig> {
   const e = await effective(ctx);
   return {
-    mode: ctx.config.mode, cluster: ctx.config.cluster, programId: ctx.config.programId, audited: ctx.config.audited,
+    mode: ctx.config.mode, cluster: ctx.config.cluster, programId: "", audited: ctx.config.audited,
     launchFeeLamports: e.launchFeeLamports.toString(), holderShareBps: ctx.config.holderShareBps, buybackBps: ctx.config.buybackBps,
     reserveBps: ctx.config.reserveBps, superpositionMinWindowSec: e.superpositionMinWindowSec, superpositionMaxWindowSec: e.superpositionMaxWindowSec,
     vaultTimelockSec: e.vaultTimelockSec, perWalletCommitCapLamports: e.perWalletCommitCapLamports.toString(), paused: e.paused,
-    companyWallet: ctx.config.companyWalletAddress ?? companyPublicKey()?.toBase58() ?? null, tokenMint: ctx.config.tokenMint,
+    companyWallet: ctx.config.companyWalletAddress, tokenMint: ctx.config.tokenMint,
+    ...liveState(ctx), custody: ctx.config.mode === "live" ? "company_wallet" : "simulated",
+    minPaymentLamports: ctx.config.minPaymentLamports.toString(),
+    migration: { automated: false, note: MIGRATION_NOTE },
   };
 }
 
@@ -41,8 +99,9 @@ const RES: Record<string, number> = { "1m": 60, "5m": 300, "1h": 3600 };
 
 export function registerPublic(app: FastifyInstance, ctx: Ctx, files: LocalFiles): void {
   app.get(API.health, async () => ({
-    ok: true, mode: ctx.config.mode, cluster: ctx.config.cluster, store: ctx.store.kind, queue: ctx.queueKind,
-    degraded: ctx.store.kind === "memory" || ctx.queueKind !== "bullmq", storeUp: await ctx.store.ping(), time: ctx.now().toISOString(),
+    ok: true, mode: ctx.config.mode, ...liveState(ctx), cluster: ctx.config.cluster, companyWallet: ctx.config.companyWalletAddress,
+    store: ctx.store.kind, queue: ctx.queueKind, degraded: ctx.store.kind === "memory" || ctx.queueKind !== "bullmq",
+    storeUp: await ctx.store.ping(), recon: { healthy: ctx.recon.healthy, lastRunAt: ctx.recon.lastRunAt }, time: ctx.now().toISOString(),
   }));
   app.get(API.config, async () => platformConfig(ctx));
   app.get(API.stats, async () => stats(ctx));
@@ -200,10 +259,17 @@ export function registerPublic(app: FastifyInstance, ctx: Ctx, files: LocalFiles
     const b = z.object({ coinId: z.string(), lamports: z.string(), idempotencyKey: z.string() }).parse(req.body);
     return commit(ctx, requireSession(ctx, req).wallet, b);
   });
-  // live only (not in shared routes yet): unsigned claim_fill for a collapsed batch
-  app.post("/v1/superposition/claim", { config: strict }, async (req) => {
-    const { coinId } = z.object({ coinId: z.string() }).parse(req.body);
-    return claimFillTx(ctx, requireSession(ctx, req).wallet, coinId);
+  // ---- intents
+  app.get("/v1/intents/:id", async (req) => {
+    const { id } = z.object({ id: z.string().max(64) }).parse(req.params);
+    const r = await ctx.store.getIntent(id);
+    if (!r) throw new HttpError(404, "not_found", "intent not found");
+    return toIntent(r);
+  });
+  app.post("/v1/intents/:id/confirm", { config: strict }, async (req) => {
+    const { id } = z.object({ id: z.string().max(64) }).parse(req.params);
+    const { signature } = z.object({ signature: z.string().min(32).max(100) }).parse(req.body);
+    return toIntent(await confirmIntent(ctx, id, signature, { wallet: requireSession(ctx, req).wallet, source: "user" }));
   });
   app.post(API.quote, async (req) => quote(ctx, z.object({ coinId: z.string(), side: z.enum(["buy", "sell"]), amount: z.string() }).parse(req.body)));
   app.post(API.trade, { config: strict }, async (req) => {
@@ -259,13 +325,15 @@ export function registerPublic(app: FastifyInstance, ctx: Ctx, files: LocalFiles
     const got = Buffer.from(String(req.headers.authorization ?? ""));
     const want = Buffer.from(secret);
     if (got.length !== want.length || !timingSafeEqual(got, want)) return reply.code(401).send({ error: "unauthorized", code: "unauthorized" });
+    if (ctx.config.mode !== "live") return { ok: true, processed: 0, pending: 0 };
     let processed = 0;
-    let trades = 0;
-    for (const tx of parseHeliusPayload(req.body)) {
-      const r = await processTransaction(ctx, tx);
-      if (r.processed) processed++;
-      trades += r.trades;
+    let pending = 0;
+    // signatures only: each tx is re-fetched at FINALIZED; not-yet-finalized ones are left to the backfill
+    for (const t of parseHeliusPayload(req.body)) {
+      const r = await handleSignature(ctx, t.signature, t.slot);
+      if (r === "handled") processed++;
+      if (r === "transient") pending++;
     }
-    return { ok: true, processed, trades };
+    return { ok: true, processed, pending };
   });
 }

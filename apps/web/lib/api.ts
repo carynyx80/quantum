@@ -12,6 +12,8 @@ import {
   type CreateLaunchResponse,
   type EntangledPair,
   type Holder,
+  type Intent,
+  type IntentResponse,
   type LaunchStepId,
   type PlatformConfig,
   type PlatformStats,
@@ -135,11 +137,17 @@ function unwrap<T>(v: unknown, key: string): T {
 export type CoinTab = "superposing" | "new" | "trending" | "score" | "entangled" | "migrated";
 export interface BatchView { batch: SuperpositionBatch }
 export type Profile = SharedProfile;
-/** Vault as served by the API (includes the on-chain withdrawalNonce). */
+/** Vault as served by the API (custodial; withdrawalNonce tracked by the service). */
 export type VaultView = Vault;
 export type WithUnsigned<T> = T & { unsignedTx?: string };
 export interface UploadResponse { imageUrl: string; metadataUri: string }
 export type AdminBlob = Record<string, unknown>;
+
+function normalizeIntentResponse(v: IntentResponse): IntentResponse {
+  if (!isRecord(v) || !isRecord(v.intent) || typeof v.intent.id !== "string") throw new ApiError("Unexpected intent response from API", 502, "bad_intent");
+  const settlementSignatures = Array.isArray(v.intent.settlementSignatures) ? v.intent.settlementSignatures : [];
+  return { ...v, intent: { ...v.intent, settlementSignatures }, simulated: v.simulated === true };
+}
 
 export const api = {
   health: () => request<unknown>(API.health, { timeoutMs: 5000 }),
@@ -206,9 +214,14 @@ export const api = {
   launchConfirm: (id: string, step: LaunchStepId, signature: string) =>
     request<Partial<CreateLaunchResponse>>(API.launchConfirm(id), { method: "POST", body: { step, signature }, timeoutMs: 60_000 }),
 
-  commit: (body: CommitRequest) => request<WithUnsigned<Commit>>(API.commit, { method: "POST", body }),
+  /** Paper: intent already settled (simulated). Live: unsignedTx payment to the company wallet. */
+  commit: (body: CommitRequest) => request<IntentResponse>(API.commit, { method: "POST", body, timeoutMs: 30_000 }).then(normalizeIntentResponse),
   quote: (body: QuoteRequest, signal?: AbortSignal) => request<QuoteResponse>(API.quote, { method: "POST", body, signal }),
-  trade: (body: TradeRequest) => request<TxResponse>(API.trade, { method: "POST", body }),
+  /** Paper: intent already settled (simulated). Live: unsignedTx payment to the company wallet. */
+  trade: (body: TradeRequest) => request<IntentResponse>(API.trade, { method: "POST", body, timeoutMs: 30_000 }).then(normalizeIntentResponse),
+  intent: (id: string, signal?: AbortSignal) => request<Intent | { intent: Intent }>(API.intent(id), { signal }).then((v) => unwrap<Intent>(v, "intent")),
+  intentConfirm: (id: string, signature: string) =>
+    request<Intent | { intent: Intent }>(API.intentConfirm(id), { method: "POST", body: { signature }, timeoutMs: 60_000 }).then((v) => unwrap<Intent>(v, "intent")),
 
   pairs: () => request<unknown>(API.pairs).then((v) => list<EntangledPair>(v, "pairs")),
 

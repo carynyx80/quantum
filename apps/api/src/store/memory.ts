@@ -2,7 +2,7 @@ import { Mutex } from "../lib/mutex.js";
 import { UnbalancedJournal, UniqueViolation, type Store } from "./store.js";
 import type {
   AccrualRec, AdminConfigData, BatchRec, CoinPatch, CoinQuery, CoinRec, CommitRec, CursorRec, HolderRec,
-  LaunchRec, LedgerEntryRec, LedgerLine, NonceRec, PairRec, PayoutRec, PayoutStatus, TradeRec, VaultRec, WithdrawalRec,
+  IntentPatch, IntentRec, LaunchRec, LedgerEntryRec, LedgerLine, NonceRec, PairRec, PayoutRec, PayoutStatus, TradeRec, VaultRec, WithdrawalRec,
 } from "./types.js";
 import { randomUUID } from "node:crypto";
 
@@ -30,6 +30,7 @@ export class MemoryStore implements Store {
   private mutex = new Mutex();
   private coins = new Map<string, CoinRec>();
   private launches = new Map<string, LaunchRec>();
+  private intents = new Map<string, IntentRec>();
   private batches = new Map<string, BatchRec>();
   private commits = new Map<string, CommitRec>();
   private trades = new Map<string, TradeRec>();
@@ -94,7 +95,39 @@ export class MemoryStore implements Store {
     if ([...this.launches.values()].some((x) => x.idempotencyKey === l.idempotencyKey)) throw new UniqueViolation("idempotencyKey");
     this.launches.set(l.id, clone(l));
   }
-  async updateLaunch(id: string, patch: Partial<Pick<LaunchRec, "steps" | "unsignedTxs">>) {
+  async getLaunchByCoin(coinId: string) { const l = [...this.launches.values()].find((x) => x.coinId === coinId); return l ? clone(l) : null; }
+
+  async insertIntent(i: IntentRec) {
+    if ([...this.intents.values()].some((x) => x.idempotencyKey === i.idempotencyKey)) throw new UniqueViolation("idempotencyKey");
+    if (i.paymentSignature && [...this.intents.values()].some((x) => x.paymentSignature === i.paymentSignature)) throw new UniqueViolation("paymentSignature");
+    this.intents.set(i.id, clone(i));
+  }
+  async getIntent(id: string) { const i = this.intents.get(id); return i ? clone(i) : null; }
+  async getIntentByKey(key: string) { const i = [...this.intents.values()].find((x) => x.idempotencyKey === key); return i ? clone(i) : null; }
+  async getIntentByPaymentSig(sig: string) { const i = [...this.intents.values()].find((x) => x.paymentSignature === sig); return i ? clone(i) : null; }
+  private patchIntent(i: IntentRec, patch: IntentPatch, status = i.status): IntentRec {
+    if (patch.paymentSignature && [...this.intents.values()].some((x) => x.id !== i.id && x.paymentSignature === patch.paymentSignature)) throw new UniqueViolation("paymentSignature");
+    const n: IntentRec = { ...i, ...clone(patch), status, updatedAt: new Date() };
+    this.intents.set(i.id, n);
+    return clone(n);
+  }
+  async transitionIntent(id: string, from: IntentRec["status"][], to: IntentRec["status"], patch: IntentPatch = {}) {
+    const i = this.intents.get(id);
+    if (!i || !from.includes(i.status)) return null;
+    return this.patchIntent(i, patch, to);
+  }
+  async updateIntent(id: string, patch: IntentPatch) {
+    const i = this.intents.get(id);
+    if (!i) throw new Error("intent not found");
+    return this.patchIntent(i, patch);
+  }
+  async listIntents(q: { status?: IntentRec["status"][]; expiresBefore?: Date }) {
+    return [...this.intents.values()]
+      .filter((i) => (!q.status || q.status.includes(i.status)) && (!q.expiresBefore || i.expiresAt < q.expiresBefore))
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).map(clone);
+  }
+
+  async updateLaunch(id: string, patch: Partial<Pick<LaunchRec, "steps" | "unsignedTxs" | "intentId">>) {
     const l = this.launches.get(id);
     if (!l) throw new Error("launch not found");
     const n = { ...l, ...clone(patch) };
@@ -196,6 +229,7 @@ export class MemoryStore implements Store {
     return s;
   }
 
+  async getPayout(id: string) { const p = this.payouts.get(id); return p ? clone(p) : null; }
   async getPayoutByKey(key: string) { const p = [...this.payouts.values()].find((x) => x.idempotencyKey === key); return p ? clone(p) : null; }
   async insertPayout(p: PayoutRec) {
     if ([...this.payouts.values()].some((x) => x.idempotencyKey === p.idempotencyKey)) throw new UniqueViolation("idempotencyKey");
@@ -223,6 +257,7 @@ export class MemoryStore implements Store {
   async getCursor(id: string) { const c = this.cursors.get(id); return c ? clone(c) : null; }
   async setCursor(c: CursorRec) { this.cursors.set(c.id, clone(c)); }
   async markSignatureProcessed(sig: string) { if (this.processed.has(sig)) return false; this.processed.add(sig); return true; }
+  async hasProcessedSignature(sig: string) { return this.processed.has(sig); }
 
   async getAdminConfig() { return this.adminConfig ? clone(this.adminConfig) : null; }
   async setAdminConfig(d: AdminConfigData) { this.adminConfig = clone(d); }

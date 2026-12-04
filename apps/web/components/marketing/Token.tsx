@@ -27,7 +27,7 @@ export function Token() {
             </Reveal>
           ))}
         </div>
-        <p className="mt-4 text-xs text-ash">Exact split is set in on-chain platform config and shown live inside the app.</p>
+        <p className="mt-4 text-xs text-ash">Exact split is set in QUBIT platform config and shown live inside the app.</p>
         <Reveal className="mt-12">
           <div className="glass overflow-x-auto">
             <table className="w-full min-w-[480px] text-left text-sm">

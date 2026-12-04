@@ -1,13 +1,14 @@
 "use client";
 import type { Coin, Commit, PlatformConfig } from "@qubit/shared";
-import { useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, errorMessage } from "@/lib/api";
-import { uuid } from "@/lib/crypto";
 import { toBigInt, formatDuration, formatPrice, formatTokens, lamportsToSol, solToLamports } from "@/lib/format";
 import { useAsync, useNow } from "@/lib/hooks";
-import { useTxRunner } from "@/lib/useTx";
+import { useIntentFlow } from "@/lib/useIntent";
 import { useWsEvents } from "@/lib/ws";
+import { CustodialNotice } from "../Custodial";
 import { IconAlert, IconSuperposition } from "../Icons";
+import { IntentStatusLine } from "../IntentStatus";
 import { useSession } from "../SessionProvider";
 import { useToast } from "../Toast";
 import { useWalletModal } from "../WalletProviders";
@@ -32,17 +33,18 @@ export function SuperpositionPanel({ coin, config, onCollapsed }: { coin: Coin; 
   const { session } = useSession();
   const { setOpen } = useWalletModal();
   const toast = useToast();
-  const runTx = useTxRunner();
+  const flow = useIntentFlow();
+  const busy = flow.busy;
   const [amount, setAmount] = useState("");
-  const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [lastSig, setLastSig] = useState<{ sig: string; simulated: boolean } | null>(null);
-  const idem = useRef<string | null>(null);
+  const { newAttempt } = flow;
+  useEffect(() => {
+    newAttempt(); // different amount -> different intent
+  }, [amount, newAttempt]);
   const paper = config?.mode !== "live";
   // My commits (open batches) + my holdings (fill after collapse) come from the profile endpoint.
   const wallet = session?.wallet ?? null;
   const prof = useAsync(() => api.profile(wallet ?? ""), wallet ? `sp-profile:${wallet}:${coin.id}` : null);
-  const [localCommits, setLocalCommits] = useState<Commit[]>([]);
 
   useWsEvents((e) => {
     if ((e.type === "batch.updated" || e.type === "batch.collapsed") && e.batch.coinId === coin.id) {
@@ -67,7 +69,7 @@ export function SuperpositionPanel({ coin, config, onCollapsed }: { coin: Coin; 
 
   const { batch } = data;
   const byId = new Map<string, Commit>();
-  for (const c of [...localCommits, ...(prof.data?.openCommits ?? [])]) if (c.coinId === coin.id && c.wallet === wallet) byId.set(c.id, c);
+  for (const c of prof.data?.openCommits ?? []) if (c.coinId === coin.id && c.wallet === wallet) byId.set(c.id, c);
   const mine = [...byId.values()];
   const myLamports = mine.reduce((a, c) => a + (toBigInt(c.lamports) ?? 0n), 0n);
   const filled = mine.reduce((a, c) => a + (toBigInt(c.filledTokens) ?? 0n), 0n);
@@ -87,22 +89,20 @@ export function SuperpositionPanel({ coin, config, onCollapsed }: { coin: Coin; 
     const lamports = solToLamports(amount);
     if (lamports === null || lamports <= 0n) return setFormError("Enter a valid SOL amount (max 9 decimals).");
     if (remaining !== null && lamports > remaining) return setFormError(`Over your per-wallet cap. You can commit up to ${lamportsToSol(remaining)} SOL.`);
-    idem.current ??= uuid();
-    setBusy(true);
+    if (busy) return;
     try {
-      const resp = await api.commit({ coinId: coin.id, lamports: lamports.toString(), idempotencyKey: idem.current });
-      const out = await runTx(resp, paper);
-      if (out.signature) setLastSig({ sig: out.signature, simulated: out.simulated });
-      if (resp.id) setLocalCommits((xs) => [...xs.filter((x) => x.id !== resp.id), { ...resp, signature: out.signature ?? resp.signature }]);
+      const intent = await flow.run((idempotencyKey) => api.commit({ coinId: coin.id, lamports: lamports.toString(), idempotencyKey }));
+      if (!intent) return; // error shown in the status line
       prof.reload();
-      idem.current = null;
-      setAmount("");
-      toast({ kind: "success", title: "Committed to superposition", body: `${lamportsToSol(lamports)} SOL — everyone clears at one price.` });
       reload();
+      if (intent.status === "settled") {
+        setAmount("");
+        toast({ kind: "success", title: "Committed to superposition", body: `${lamportsToSol(lamports)} SOL — everyone clears at one price.` });
+      } else {
+        toast({ kind: "error", title: `Commit ${intent.status}`, body: intent.error ?? undefined });
+      }
     } catch (err) {
       setFormError(errorMessage(err));
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -139,14 +139,14 @@ export function SuperpositionPanel({ coin, config, onCollapsed }: { coin: Coin; 
               <label className="label" htmlFor="commit-amt">Commit SOL</label>
               <div className="flex gap-2">
                 <input id="commit-amt" className="input font-mono" inputMode="decimal" placeholder="0.5" value={amount} onChange={(e) => setAmount(e.target.value)} disabled={busy || !!paused} />
-                <button className="btn-primary shrink-0" disabled={busy || !amount || !!paused} data-testid="commit-submit">{busy ? "Committing…" : "Commit"}</button>
+                <button className="btn-primary shrink-0" disabled={busy || !amount || !!paused} data-testid="commit-submit">{busy ? (flow.state.stage === "signing" ? "Approve…" : flow.state.stage === "verifying" ? "Verifying…" : "Committing…") : "Commit"}</button>
               </div>
               <p className="text-xs text-ash">
                 You&apos;ve committed {lamportsToSol(myLamports)} SOL{remaining !== null ? ` · ${lamportsToSol(remaining)} SOL left under cap` : ""}. All commits clear together at one price — no sniping.
               </p>
               {paused && <p className="flex items-center gap-2 text-sm font-semibold"><IconAlert className="h-4 w-4" />Commits are paused by the platform.</p>}
               {formError && <p role="alert" className="flex items-start gap-2 text-sm font-semibold"><IconAlert className="mt-0.5 h-4 w-4 shrink-0" />{formError}</p>}
-              {lastSig && <p className="text-xs text-ash">Last commit: <TxLink sig={lastSig.sig} simulated={lastSig.simulated} /></p>}
+              <IntentStatusLine state={flow.state} canResume={flow.canResume} onResume={() => void flow.resume()} testId="commit-intent" />
             </form>
           ) : (
             <button className="btn-primary mt-4 w-full" onClick={() => setOpen(true)}>Connect wallet to commit</button>
@@ -168,6 +168,7 @@ export function SuperpositionPanel({ coin, config, onCollapsed }: { coin: Coin; 
         </div>
       )}
       <MyCommits commits={mine} simulated={paper} />
+      <CustodialNotice topic="batch" className="mt-4" />
     </Card>
   );
 }

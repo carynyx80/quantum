@@ -1,46 +1,56 @@
-import { describe, expect, it } from "vitest";
-import { Keypair, PublicKey } from "@solana/web3.js";
-import { BN, encodeEvent, parseLogs } from "../src/indexer/events.js";
-import { programKey } from "../src/services/chain.js";
-import { launch, makeApp, signIn } from "./helpers.js";
+import { randomUUID } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Keypair } from "@solana/web3.js";
+import bs58 from "bs58";
+import type { Intent, IntentResponse } from "@qubit/shared";
+import { backfill } from "../src/indexer/indexer.js";
+import { effective } from "../src/services/guards.js";
+import { runRecon } from "../src/services/recon.js";
+import { _resetCompanyWalletCache, companySecretEnvName } from "../src/wallet/company.js";
+import { FakeChain } from "./fakeChain.js";
+import { launchBody, makeApp, signIn } from "./helpers.js";
 
-const tradeData = (mint: PublicKey, trader: PublicKey, ts: number) => ({
-  coin: Keypair.generate().publicKey, coin_id: Keypair.generate().publicKey, mint, trader, is_buy: true,
-  sol_amount: new BN("1000000000"), token_amount: new BN("30000000000000"), fee_lamports: new BN("10000000"), creator_fee_lamports: new BN(0),
-  virtual_sol_reserves: new BN("31000000000"), virtual_token_reserves: new BN("1043000000000000"),
-  real_sol_reserves: new BN("1000000000"), real_token_reserves: new BN("763100000000000"), complete: false, timestamp: new BN(ts),
-});
+const COMPANY = Keypair.generate();
 
-describe("indexer pipeline (Anchor EventParser + IDL)", () => {
-  it("decodes IDL events only from our program", () => {
-    const pid = Keypair.generate().publicKey.toBase58();
-    const mint = Keypair.generate().publicKey;
-    const data = encodeEvent(pid, "TradeEvent", tradeData(mint, Keypair.generate().publicKey, 1700000000));
-    const other = Keypair.generate().publicKey.toBase58();
-    const logs = [`Program ${pid} invoke [1]`, `Program data: ${data}`, `Program ${pid} success`, `Program ${other} invoke [1]`, `Program data: ${data}`, `Program ${other} success`];
-    const out = parseLogs(logs, pid);
-    expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({ name: "TradeEvent", mint: mint.toBase58(), solAmount: 1_000_000_000n, feeLamports: 10_000_000n, isBuy: true, timestamp: 1700000000 });
-  });
+describe("company-wallet indexer + reconciliation", () => {
+  beforeEach(() => { process.env[companySecretEnvName] = bs58.encode(COMPANY.secretKey); _resetCompanyWalletCache(); });
+  afterEach(() => { delete process.env[companySecretEnvName]; _resetCompanyWalletCache(); });
 
-  it("helius webhook: auth, dedupe by signature, records trades for known mints", async () => {
-    const t = await makeApp({ HELIUS_WEBHOOK_SECRET: "whsec-test-123" });
-    const dev = await signIn(t.app);
-    const { coin } = await launch(t, dev);
-    const pid = programKey(t.ctx).toBase58();
-    expect(pid).toBe("AKQ7CX2eUi83tQw2FRbA8JsSNMvZK3469WtNfgUHG7DN");
-    const trader = Keypair.generate().publicKey;
-    const ts = Math.floor(t.clock.ms / 1000) + 60;
-    const data = encodeEvent(pid, "TradeEvent", tradeData(new PublicKey(coin.mint!), trader, ts));
-    const fixture = [{ signature: "5".repeat(88), slot: 123, timestamp: ts, meta: { err: null, logMessages: [`Program ${pid} invoke [1]`, "Program log: Instruction: Buy", `Program data: ${data}`, `Program ${pid} consumed 50000 of 400000 compute units`, `Program ${pid} success`] } }];
-    expect((await t.app.inject({ method: "POST", url: "/v1/webhooks/helius", payload: fixture })).statusCode).toBe(401);
-    const r1 = await t.app.inject({ method: "POST", url: "/v1/webhooks/helius", headers: { authorization: "whsec-test-123" }, payload: fixture });
-    expect(r1.json()).toMatchObject({ processed: 1, trades: 1 });
-    const r2 = await t.app.inject({ method: "POST", url: "/v1/webhooks/helius", headers: { authorization: "whsec-test-123" }, payload: fixture });
-    expect(r2.json()).toMatchObject({ processed: 0, trades: 0 });
-    const trades = (await t.app.inject({ url: `/v1/coins/${coin.id}/trades` })).json<{ wallet: string }[]>();
-    expect(trades.filter((x) => x.wallet === trader.toBase58())).toHaveLength(1);
-    const holders = (await t.app.inject({ url: `/v1/coins/${coin.id}/holders` })).json<{ wallet: string; amount: string }[]>();
-    expect(holders.find((h) => h.wallet === trader.toBase58())?.amount).toBe("30000000000000");
+  it("backfill settles a paid intent whose user closed the tab, books unidentified inflows, then recon detects drift and pauses", async () => {
+    const t = await makeApp({ MODE: "live", COMPANY_WALLET_ADDRESS: COMPANY.publicKey.toBase58(), HELIUS_WEBHOOK_SECRET: "whsec-test-123" });
+    const chain = new FakeChain(t.ctx, COMPANY.publicKey.toBase58());
+    t.ctx.recon.healthy = true;
+    const u = await signIn(t.app);
+    const r = await t.app.inject({ method: "POST", url: "/v1/launches", cookies: { qubit_session: u.cookie }, payload: launchBody() });
+    const intent = r.json<{ intent: Intent; coin: { id: string } }>().intent;
+    chain.pay(intent); // paid, never confirmed by the client
+    // a stray transfer with no memo
+    const stray = chain.pay({ ...intent, id: randomUUID(), payAmount: "123456" } as Intent, { from: Keypair.generate().publicKey.toBase58(), memo: "hello" });
+
+    // webhook: auth required, signature-only
+    expect((await t.app.inject({ method: "POST", url: "/v1/webhooks/helius", payload: [{ signature: stray }] })).statusCode).toBe(401);
+    const wh = await t.app.inject({ method: "POST", url: "/v1/webhooks/helius", headers: { authorization: "whsec-test-123" }, payload: [{ signature: stray }] });
+    expect(wh.json()).toMatchObject({ processed: 1 });
+    expect(await t.store.accountBalance("company:unidentified")).toBe(123456n);
+    expect(t.ctx.recon.alerts.some((a) => a.message.includes("unexpected SOL inflow"))).toBe(true);
+
+    expect(await backfill(t.ctx)).toBe(1); // the launch payment (stray already processed)
+    await t.ctx.idle();
+    expect((await t.store.getIntent(intent.id))?.status).toBe("settled");
+    expect(await backfill(t.ctx)).toBe(0); // cursor + dedupe
+
+    // recon: first run books the opening balance -> healthy
+    await runRecon(t.ctx, { retries: 1 });
+    expect(t.ctx.recon.healthy, t.ctx.recon.message).toBe(true);
+    // a buy so the coin has custody to check
+    const trade = (await t.app.inject({ method: "POST", url: "/v1/trade", cookies: { qubit_session: u.cookie }, payload: { coinId: r.json<{ coin: { id: string } }>().coin.id, side: "buy", amount: "100000000", slippageBps: 500, idempotencyKey: randomUUID() } })).json<IntentResponse>();
+    expect(trade.intent.status).toBe("awaiting_payment");
+    // SOL disappears from the wallet -> drift -> payouts + batches paused, alert raised
+    chain.companySol -= 1_000_000_000n;
+    await runRecon(t.ctx, { retries: 1 });
+    expect(t.ctx.recon.healthy).toBe(false);
+    expect(t.ctx.recon.message).toMatch(/SOL drift/);
+    expect((await effective(t.ctx)).paused).toMatchObject({ payouts: true, batches: true });
+    expect((await t.app.inject({ url: "/health" })).json()).toMatchObject({ live: false });
   });
 });

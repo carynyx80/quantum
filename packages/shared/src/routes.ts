@@ -20,7 +20,8 @@ export const API = {
   launches: "/v1/launches",               // POST CreateLaunchRequest (auth, idempotent)
   launchConfirm: (id: string) => `/v1/launches/${id}/confirm`, // POST {step, signature}
   commit: "/v1/superposition/commit",     // POST CommitRequest
-  claimFill: "/v1/superposition/claim",   // POST {coinId} live: unsigned claim_fill tx
+  intent: (id: string) => `/v1/intents/${id}`,               // GET Intent
+  intentConfirm: (id: string) => `/v1/intents/${id}/confirm`, // POST IntentConfirmRequest -> Intent
   quote: "/v1/trade/quote",               // POST QuoteRequest
   trade: "/v1/trade",                     // POST TradeRequest (paper executes; live returns unsigned tx)
   pairs: "/v1/entangled",

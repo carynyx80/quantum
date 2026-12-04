@@ -4,6 +4,7 @@ import { formatDuration, formatMinutes, formatTokens, lamportsToSol } from "@/li
 import { api } from "@/lib/api";
 import { useAsync, useNow } from "@/lib/hooks";
 import { useWsEvents } from "@/lib/ws";
+import { CustodialNotice } from "../Custodial";
 import { IconLock } from "../Icons";
 import { AccountLink, Badge, Card, Empty, ErrorState, SectionTitle, Skeleton, Stat, TxLink } from "../ui";
 
@@ -46,7 +47,7 @@ export function VaultSummary({ vault }: { vault: Vault }) {
       <Stat label="Tokens sealed" value={formatTokens(vault.tokenBalance)} />
       <Stat label="SOL sealed" value={`${lamportsToSol(vault.solBalanceLamports)} SOL`} />
       <Stat label="Timelock" value={formatMinutes(vault.timelockSeconds)} />
-      <Stat label="Vault" value={<AccountLink addr={vault.address} />} />
+      <Stat label="Held by" value={<AccountLink addr={vault.address} />} />
     </div>
   );
 }
@@ -78,7 +79,7 @@ export function VaultPanel({ coinId, simulated }: { coinId: string; simulated: b
         <>
           <VaultSummary vault={data} />
           <p className="mt-4 text-xs text-ash">
-            Holders see this sell {formatMinutes(data.timelockSeconds)} early. Every dev withdrawal is announced here and only executes after the timelock.
+            Holders see this sell {formatMinutes(data.timelockSeconds)} early. Every dev withdrawal is announced here and the QUBIT service only executes it after the timelock.
           </p>
           {data.pendingWithdrawals.length === 0 ? (
             <p className="mt-3 text-sm text-ash">No pending withdrawals.</p>
@@ -89,6 +90,7 @@ export function VaultPanel({ coinId, simulated }: { coinId: string; simulated: b
           )}
         </>
       )}
+      <CustodialNotice topic="vault" className="mt-4" />
     </Card>
   );
 }

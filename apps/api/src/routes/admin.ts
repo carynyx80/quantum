@@ -8,7 +8,8 @@ import { requireAdmin } from "../services/auth.js";
 import { refreshScore, toCoin } from "../services/coins.js";
 import { DEFAULT_PAUSED, liveMoneyStatus } from "../services/guards.js";
 import { runRecon } from "../services/recon.js";
-import { platformConfig, toPayout } from "./public.js";
+import { toIntent } from "../services/intents.js";
+import { MIGRATION_NOTE, platformConfig, toPayout } from "./public.js";
 
 const patchSchema = z.object({
   paused: z.object({ global: z.boolean(), launches: z.boolean(), payouts: z.boolean(), batches: z.boolean() }).partial().optional(),
@@ -16,7 +17,7 @@ const patchSchema = z.object({
   superpositionMaxWindowSec: z.number().int().min(30).max(86_400).optional(),
   vaultTimelockSec: z.number().int().min(0).max(30 * 86_400).optional(),
   perWalletCommitCapLamports: z.string().regex(/^\d{1,20}$/).optional(),
-  launchFeeLamports: z.string().regex(/^\d{1,20}$/).optional(),
+  launchFeeLamports: z.string().regex(/^\d{1,20}$/).optional(), // live: floored at the on-chain launch cost
 }).strict();
 
 export function registerAdmin(app: FastifyInstance, ctx: Ctx): void {
@@ -50,6 +51,16 @@ export function registerAdmin(app: FastifyInstance, ctx: Ctx): void {
   app.get("/v1/admin/payouts", async (req) => {
     requireAdmin(ctx, req);
     return (await ctx.store.listPayouts()).map(toPayout);
+  });
+  app.get("/v1/admin/migrations", async (req) => {
+    requireAdmin(ctx, req);
+    const coins = await ctx.store.listCoins({ includeHidden: true, status: ["migrating"] });
+    return { automated: false, note: MIGRATION_NOTE, coins: await Promise.all(coins.map((c) => toCoin(ctx, c))) };
+  });
+  app.get("/v1/admin/intents", async (req) => {
+    requireAdmin(ctx, req);
+    const { status } = z.object({ status: z.enum(["awaiting_payment", "verifying", "settled", "expired", "refunded", "failed"]).optional() }).parse(req.query);
+    return (await ctx.store.listIntents(status ? { status: [status] } : {})).slice(-500).map(toIntent);
   });
   app.get("/v1/admin/tx-sender", async (req) => { requireAdmin(ctx, req); return { ...ctx.txSender.health(), liveMoney: liveMoneyStatus(ctx) }; });
   app.post("/v1/admin/faucet", async (req) => {

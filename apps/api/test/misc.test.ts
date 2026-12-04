@@ -8,7 +8,7 @@ describe("misc endpoints", () => {
     const t = await makeApp();
     expect((await t.app.inject({ url: "/health" })).json()).toMatchObject({ ok: true, store: "memory", degraded: true });
     const cfg = (await t.app.inject({ url: "/v1/config" })).json<{ mode: string; cluster: string; holderShareBps: number }>();
-    expect(cfg).toMatchObject({ mode: "paper", cluster: "devnet", holderShareBps: 5000 });
+    expect(cfg).toMatchObject({ mode: "paper", cluster: "mainnet-beta", holderShareBps: 5000, companyWallet: "DDhVBh8HSwvYmCmXRowowUdDLcCc5vA9BM3GJMR3hm1j", live: false, programId: "" });
     const anon = await t.app.inject({ url: "/v1/auth/me" }); expect(anon.statusCode).toBe(200); expect(anon.body).toBe("null");
     const u = await signIn(t.app);
     expect((await t.app.inject({ url: "/v1/auth/me", cookies: { qubit_session: u.cookie } })).json()).toEqual({ wallet: u.wallet, isAdmin: false });
