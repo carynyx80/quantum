@@ -100,6 +100,9 @@ describe("company-wallet indexer + shielded scanner + reconciliation", () => {
     // what production had: old inflows booked, then an opening that matched an earlier read, then more old inflows
     await post(t.store, "inflow:old1", [dr("company:unidentified", 1_137_393_989n), cr("external:unidentified", 1_137_393_989n)], now);
     await post(t.store, "recon:opening", [cr("company:opening", 899_162_394n), dr("equity:opening", 899_162_394n)], now);
+    await post(t.store, "netcost:reg1", [cr("company:ops", 5000n), dr("expense:network", 5000n)], now); // registration fee
+    const u = await l.user();
+    await t.app.inject({ method: "POST", url: "/v1/launches", cookies: auth(u), payload: launchBody() }); // abandoned, unpaid
     chain.companySol = 99_353_626n;
     await setPaused(t.ctx, { payouts: true, batches: true }); // left by the earlier failed runs
     await runRecon(t.ctx, { retryDelayMs: 0 });
@@ -118,7 +121,8 @@ describe("company-wallet indexer + shielded scanner + reconciliation", () => {
     const l = await liveApp();
     const { t, chain } = l;
     const u = await l.user();
-    await t.app.inject({ method: "POST", url: "/v1/launches", cookies: auth(u), payload: launchBody() }); // creates an intent
+    const lr = await t.app.inject({ method: "POST", url: "/v1/launches", cookies: auth(u), payload: launchBody() });
+    await t.store.updateIntent(lr.json<{ intent: Intent }>().intent.id, { paymentSignature: "paid-sig" }); // a user paid
     await post(t.store, "inflow:old1", [dr("company:unidentified", 500_000_000n), cr("external:unidentified", 500_000_000n)], t.ctx.now());
     await post(t.store, "recon:opening", [dr("company:opening", 1n), cr("equity:opening", 1n)], t.ctx.now());
     chain.companySol = 1n;

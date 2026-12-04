@@ -23,9 +23,13 @@ export async function ledgerCustodyLamports(ctx: Ctx): Promise<bigint> {
  */
 export async function rebasePreLaunch(ctx: Ctx, wallet: bigint, ledger: bigint, now: Date): Promise<boolean> {
   if ((await ctx.store.listLedger({ journalId: "recon:rebase:v1" })).length > 0) return false;
-  if ((await ctx.store.listIntents({})).length > 0) return false;
+  // only intents nobody ever paid (abandoned checkouts) may exist
+  const paid = (await ctx.store.listIntents({})).filter((i) => i.paymentSignature || ["settled", "verifying", "refunded"].includes(i.status));
+  if (paid.length > 0) { ctx.log.warn({ paidIntents: paid.length }, "recon: pre-launch re-base skipped (paid intents exist)"); return false; }
   const all = await ctx.store.listLedger();
-  if (all.length === 0 || all.some((e) => !e.journalId.startsWith("inflow:") && !e.journalId.startsWith("recon:"))) return false;
+  // inflow: old wallet history, recon: opening, netcost: the company's own network fees (booked correctly)
+  const foreign = [...new Set(all.map((e) => e.journalId.split(":")[0]!).filter((p) => p !== "inflow" && p !== "recon" && p !== "netcost"))];
+  if (all.length === 0 || foreign.length > 0) { ctx.log.warn({ journalKinds: foreign }, "recon: pre-launch re-base skipped (platform activity exists)"); return false; }
   const unidentified = await ctx.store.accountBalance("company:unidentified");
   const opening = await ctx.store.accountBalance("company:opening");
   const otherCustody = ledger - unidentified - opening;
