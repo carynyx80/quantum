@@ -10,3 +10,8 @@ playwright-report
 test-results
 *.tsbuildinfo
 .next-e2e
+
+# rendered videos (too large for git)
+motion/*.mp4
+motion/*.mp4*
+*.sb-*

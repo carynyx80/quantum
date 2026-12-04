@@ -1,0 +1,1249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AGORAND — motion explainer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Michroma&family=Instrument+Sans:wght@400;500&family=Martian+Mono:wght@400;500&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;padding:0;width:1920px;height:1080px;background:#050505;overflow:hidden}
+  canvas{position:absolute;left:0;top:0;width:1920px;height:1080px;display:block}
+  #logo-src{position:absolute;width:0;height:0;overflow:hidden;visibility:hidden}
+  /* font warm-up: forces the browser to fetch every face/subset we use */
+  #fw{position:absolute;left:-9999px;top:0;opacity:0}
+</style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+
+<!-- Brand logo source (brand/logo.svg), inlined. The canvas renderer re-draws these exact paths
+     (same coordinates) so the strokes can be animated on. -->
+<svg id="logo-src" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect id="bg" width="512" height="512" fill="#0B0B0B"/>
+  <path d="M 66.8 332.2 A 195 55 -14 0 1 445.2 237.8" fill="none" stroke="#8E8E8E" stroke-width="13" stroke-linecap="round"/>
+  <path d="M 134 410 L 256 104 L 378 410" fill="none" stroke="#ECECEC" stroke-width="54" stroke-linecap="round" stroke-linejoin="round"/>
+  <path class="key" d="M 445.2 237.8 A 195 55 -14 0 1 66.8 332.2" fill="none" stroke="#0B0B0B" stroke-width="27" stroke-linecap="butt"/>
+  <path d="M 445.2 237.8 A 195 55 -14 0 1 66.8 332.2" fill="none" stroke="#A8A8A8" stroke-width="13" stroke-linecap="round"/>
+  <circle cx="426" cy="262" r="34" fill="url(#glow)"/>
+  <circle cx="426" cy="262" r="15" fill="#0B0B0B"/>
+  <circle cx="426" cy="262" r="12.5" fill="#F4F4F4"/>
+</svg>
+<div id="fw">
+  <span style="font-family:Michroma">AGORAND $01/</span>
+  <span style="font-family:'Instrument Sans'">Hidden reveal.</span>
+  <span style="font-family:'Instrument Sans';font-weight:500">Hidden reveal.</span>
+  <span style="font-family:'Martian Mono'">ON-CHAIN 0123 •…▒</span>
+  <span style="font-family:'Martian Mono';font-weight:500">ON-CHAIN</span>
+</div>
+
+<script>
+(function () {
+'use strict';
+/* =====================================================================================
+   AGORAND — 50 s explainer. Everything drawn is a pure function of t (seconds).
+   window.seek(t) renders the exact frame; window.ready resolves when fonts are loaded.
+   ===================================================================================== */
+const W = 1920, H = 1080, CX = 960, CY = 540, TAU = Math.PI * 2;
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+let g = ctx;                         // current drawing context (swapped for offscreen text)
+
+const FD = 'Michroma', FB = '"Instrument Sans"', FM = '"Martian Mono"';
+const C_TXT = '#ECECEC', C_SEC = '#A9A9A9', C_TER = '#8A8A8A';
+
+/* ---------------- math / easing ---------------- */
+const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+const lerp = (a, b, u) => a + (b - a) * u;
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const eo5 = u => 1 - Math.pow(1 - u, 5);
+const ei5 = u => u * u * u * u * u;
+const eio5 = u => u < .5 ? 16 * u * u * u * u * u : 1 - Math.pow(-2 * u + 2, 5) / 2;
+const eo3 = u => 1 - Math.pow(1 - u, 3);
+const eio3 = u => u < .5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+const eoX = u => u >= 1 ? 1 : 1 - Math.pow(2, -10 * u);
+const eiX = u => u <= 0 ? 0 : Math.pow(2, 10 * u - 10);
+const eioX = u => u <= 0 ? 0 : u >= 1 ? 1 : u < .5 ? Math.pow(2, 20 * u - 10) / 2 : (2 - Math.pow(2, -20 * u + 10)) / 2;
+const eoBack = u => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2); };
+// fade window: in over [a,a+fi], out over [b-fo,b]
+const win = (t, a, b, fi = .4, fo = .4) => eio3(seg(t, a, a + fi)) * (1 - eio3(seg(t, b - fo, b)));
+
+function hash(a, b = 0, c = 0) {
+  let h = (Math.imul(a | 0, 73856093) ^ Math.imul(b | 0, 19349663) ^ Math.imul(c | 0, 83492791)) | 0;
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+function rng(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+// smooth value noise 1D (deterministic)
+function vnoise(x, s = 0) {
+  const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f);
+  return lerp(hash(i, s, 7), hash(i + 1, s, 7), u) * 2 - 1;
+}
+
+/* ---------------- offscreen helpers / sprites ---------------- */
+function mk(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+
+const GLOW = mk(128, 128);
+(() => {
+  const c = GLOW.getContext('2d'), gr = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(.12, 'rgba(255,255,255,.55)');
+  gr.addColorStop(.35, 'rgba(255,255,255,.16)');
+  gr.addColorStop(.65, 'rgba(255,255,255,.04)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = gr; c.fillRect(0, 0, 128, 128);
+})();
+const SOFT = mk(128, 128);      // wide soft haze (bokeh / nebula)
+(() => {
+  const c = SOFT.getContext('2d'), gr = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(255,255,255,.9)');
+  gr.addColorStop(.5, 'rgba(255,255,255,.35)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = gr; c.fillRect(0, 0, 128, 128);
+})();
+const RINGB = mk(128, 128);     // bokeh disc with brighter rim
+(() => {
+  const c = RINGB.getContext('2d'), gr = c.createRadialGradient(64, 64, 0, 64, 64, 62);
+  gr.addColorStop(0, 'rgba(255,255,255,.25)');
+  gr.addColorStop(.82, 'rgba(255,255,255,.38)');
+  gr.addColorStop(.92, 'rgba(255,255,255,.5)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = gr; c.beginPath(); c.arc(64, 64, 62, 0, TAU); c.fill();
+})();
+const VIGN = mk(W, H);
+(() => {
+  const c = VIGN.getContext('2d');
+  c.save(); c.translate(CX, CY); c.scale(1, H / W * 1.25);
+  const gr = c.createRadialGradient(0, 0, W * .22, 0, 0, W * .62);
+  gr.addColorStop(0, 'rgba(0,0,0,0)');
+  gr.addColorStop(.6, 'rgba(0,0,0,.18)');
+  gr.addColorStop(1, 'rgba(0,0,0,.66)');
+  c.fillStyle = gr; c.fillRect(-W, -W, W * 2, W * 2); c.restore();
+})();
+// film grain: 6 seeded tiles
+const GRAIN = [];
+(() => {
+  const r = rng(90210);
+  for (let k = 0; k < 6; k++) {
+    const t = mk(256, 256), c = t.getContext('2d'), id = c.createImageData(256, 256), d = id.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const v = r(), w = v < .5 ? 0 : 255, a = Math.abs(v - .5) * 2;
+      d[i] = d[i + 1] = d[i + 2] = w; d[i + 3] = Math.round(a * a * 70);
+    }
+    c.putImageData(id, 0, 0);
+    GRAIN.push(ctx.createPattern(t, 'repeat'));
+  }
+})();
+const B1 = mk(480, 270), B2 = mk(120, 68), GB = mk(W, H), TB = mk(W, 300);
+const b1 = B1.getContext('2d'), b2 = B2.getContext('2d'), gb = GB.getContext('2d'), tb = TB.getContext('2d');
+b1.imageSmoothingQuality = 'high'; b2.imageSmoothingQuality = 'high';
+
+function glow(x, y, r, a) {
+  if (a <= .002) return;
+  g.globalAlpha = a; g.drawImage(GLOW, x - r, y - r, r * 2, r * 2); g.globalAlpha = 1;
+}
+function dot(x, y, r, a, col = '#F2F2F2') {
+  if (a <= .002) return;
+  g.globalAlpha = a; g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); g.globalAlpha = 1;
+}
+function line(x1, y1, x2, y2, a, w = 1, col = '#ECECEC') {
+  if (a <= .002) return;
+  g.globalAlpha = a; g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); g.globalAlpha = 1;
+}
+function ellipse(x, y, rx, ry, rot, a, w = 1, a0 = 0, a1 = TAU, col = '#ECECEC') {
+  if (a <= .002 || rx <= 0) return;
+  g.globalAlpha = a; g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.ellipse(x, y, rx, Math.max(.01, ry), rot, a0, a1); g.stroke(); g.globalAlpha = 1;
+}
+// point on rotated ellipse
+function ep(x, y, rx, ry, rot, th) {
+  const c = Math.cos(rot), s = Math.sin(rot), px = rx * Math.cos(th), py = ry * Math.sin(th);
+  return [x + px * c - py * s, y + px * s + py * c];
+}
+// stroke a rotated ellipse with depth shading: back half (sin<0) dimmer
+function ringDepth(x, y, rx, ry, rot, a, w, prog = 1, start = 0, backMul = .4) {
+  if (a <= .002 || prog <= 0) return;
+  const n = Math.max(8, Math.ceil(140 * prog));
+  g.lineWidth = w; g.strokeStyle = '#ECECEC'; g.lineCap = 'round';
+  for (let pass = 0; pass < 2; pass++) {
+    g.globalAlpha = a * (pass === 0 ? backMul : 1);
+    g.beginPath(); let open = false;
+    for (let k = 0; k <= n; k++) {
+      const th = start + TAU * prog * k / n, back = Math.sin(th) < 0;
+      const [px, py] = ep(x, y, rx, ry, rot, th);
+      if ((pass === 0) === back) { if (!open) { g.moveTo(px, py); open = true; } else g.lineTo(px, py); }
+      else if (open) { g.lineTo(px, py); open = false; }
+    }
+    g.stroke();
+  }
+  g.globalAlpha = 1; g.lineCap = 'butt';
+}
+
+/* ---------------- text ---------------- */
+const LC = new Map();
+function fontStr(size, fam, wt) { return `${wt || 400} ${size}px ${fam}`; }
+function lay(str, size, fam, trk, wt) {
+  const k = str + '|' + size + '|' + fam + '|' + trk + '|' + (wt || 400);
+  let L = LC.get(k); if (L) return L;
+  ctx.save(); ctx.font = fontStr(size, fam, wt); ctx.letterSpacing = trk + 'px';
+  const xs = [0];
+  for (let i = 1; i <= str.length; i++) xs.push(ctx.measureText(str.slice(0, i)).width);
+  ctx.letterSpacing = '0px'; ctx.restore();
+  L = { xs, w: xs[str.length] - trk }; LC.set(k, L); return L;
+}
+const GLYPHS = 'ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#$%&*+=/<>';
+const MASKG = '▒░▓';
+/* txt(str, x, y, o)
+   o.size, o.fam, o.trk (em), o.wt, o.color, o.align, o.alpha, o.clip, o.fx(i,n) -> {a,dy,dx,ch,flash} */
+function txt(str, x, y, o) {
+  const size = o.size, fam = o.fam || FD, trk = (o.trk || 0) * size, L = lay(str, size, fam, trk, o.wt);
+  const x0 = o.align === 'center' ? x - L.w / 2 : o.align === 'right' ? x - L.w : x;
+  const A = o.alpha == null ? 1 : o.alpha;
+  if (A <= .002) return { x0, w: L.w };
+  g.font = fontStr(size, fam, o.wt); g.textBaseline = 'alphabetic'; g.fillStyle = o.color || C_TXT;
+  if (!o.fx) {
+    g.letterSpacing = trk + 'px'; g.globalAlpha = A; g.fillText(str, x0, y); g.letterSpacing = '0px'; g.globalAlpha = 1;
+    return { x0, w: L.w };
+  }
+  g.letterSpacing = '0px';
+  if (o.clip) { g.save(); g.beginPath(); g.rect(x0 - size, y - size * 1.12, L.w + size * 2, size * 1.42); g.clip(); }
+  const n = str.length;
+  for (let i = 0; i < n; i++) {
+    const ch = str[i]; if (ch === ' ') continue;
+    const r = o.fx(i, n); if (!r || r.a <= .003) continue;
+    g.globalAlpha = clamp(r.a * A); g.fillStyle = r.col || o.color || C_TXT;
+    g.fillText(r.ch || ch, x0 + L.xs[i] + (r.dx || 0), y + (r.dy || 0));
+    if (r.flash > .01) { g.globalAlpha = clamp(r.flash * A); g.fillStyle = '#FFFFFF'; g.fillText(r.ch || ch, x0 + L.xs[i] + (r.dx || 0), y + (r.dy || 0)); }
+  }
+  if (o.clip) g.restore();
+  g.globalAlpha = 1;
+  return { x0, w: L.w };
+}
+// rise-in through a mask, optional rise-out
+function fxRise(t, t0, stag, dur, size, tOut = 1e9, stagOut = .012, durOut = .45) {
+  return (i) => {
+    const u = eo5(seg(t, t0 + i * stag, t0 + i * stag + dur));
+    const v = eio5(seg(t, tOut + i * stagOut, tOut + i * stagOut + durOut));
+    if (u <= 0 || v >= 1) return null;
+    return { a: clamp(u * 1.6) * (1 - v), dy: (1 - u) * size * 1.05 - v * size * 1.05 };
+  };
+}
+// decode (scramble then lock), optional fade out
+function fxDecode(t, t0, stag, scr = .25, tOut = 1e9, durOut = .4, mono = true) {
+  const fr = Math.floor(t * 30);
+  return (i, n) => {
+    const tr = t0 + i * stag;
+    if (t < tr - scr) return null;
+    const out = eio3(seg(t, tOut + (n - i) * .006, tOut + (n - i) * .006 + durOut));
+    if (out >= 1) return null;
+    if (t < tr) return { a: .55 * (1 - out), ch: GLYPHS[Math.floor(hash(i, fr, 11) * GLYPHS.length)] };
+    const f = 1 - seg(t, tr, tr + .25);
+    return { a: (1 - out), flash: f * .8 * (1 - out) };
+  };
+}
+// typed: each char appears at its tick with a flash
+function fxType(t, t0, stag, tOut = 1e9, size = 60) {
+  return (i) => {
+    const tr = t0 + i * stag; if (t < tr) return null;
+    const out = eio5(seg(t, tOut + i * .01, tOut + i * .01 + .45));
+    if (out >= 1) return null;
+    return { a: 1 - out, dy: -out * size * 1.05, flash: (1 - seg(t, tr, tr + .18)) * .9 };
+  };
+}
+// word-wrapped body copy with word-by-word reveal
+const WC = new Map();
+function wrap(str, size, fam, maxW, wt) {
+  const k = str + '|' + size + '|' + maxW; let r = WC.get(k); if (r) return r;
+  ctx.save(); ctx.font = fontStr(size, fam, wt); ctx.letterSpacing = '0px';
+  const words = str.split(' '); r = []; let cur = '';
+  for (const w of words) {
+    const test = cur ? cur + ' ' + w : w;
+    if (ctx.measureText(test).width > maxW && cur) { r.push(cur); cur = w; } else cur = test;
+  }
+  if (cur) r.push(cur); ctx.restore(); WC.set(k, r); return r;
+}
+function body(str, x, y, o) {
+  const size = o.size || 32, fam = o.fam || FB, lh = o.lh || size * 1.42;
+  const lines = wrap(str, size, fam, o.maxW || 640, o.wt);
+  let wi = 0; const A = o.alpha == null ? 1 : o.alpha;
+  if (A <= .002) return;
+  g.font = fontStr(size, fam, o.wt); g.letterSpacing = '0px'; g.textBaseline = 'alphabetic'; g.fillStyle = o.color || C_SEC;
+  for (let li = 0; li < lines.length; li++) {
+    const ln = lines[li], L = lay(ln, size, fam, 0, o.wt);
+    const x0 = o.align === 'center' ? x - L.w / 2 : x;
+    let idx = 0;
+    for (const w of ln.split(' ')) {
+      const u = eo5(seg(o.t, o.t0 + wi * (o.stag || .045), o.t0 + wi * (o.stag || .045) + .7));
+      const v = eio5(seg(o.t, (o.tOut || 1e9) + li * .04, (o.tOut || 1e9) + li * .04 + .45));
+      if (u > 0 && v < 1) {
+        g.globalAlpha = clamp(u * (1 - v) * A);
+        g.fillText(w, x0 + L.xs[idx], y + li * lh + (1 - u) * 18 - v * 22);
+      }
+      idx += w.length + 1; wi++;
+    }
+  }
+  g.globalAlpha = 1;
+}
+
+/* ---------------- logo ---------------- */
+const LOGO_A = new Path2D('M 134 410 L 256 104 L 378 410');
+const LOGO_ALEN = 2 * Math.hypot(122, 306);
+const LR = -14 * Math.PI / 180, LRc = Math.cos(LR), LRs = Math.sin(LR);
+function lep(th) { const x = 195 * Math.cos(th), y = 55 * Math.sin(th); return [256 + x * LRc - y * LRs, 285 + x * LRs + y * LRc]; }
+const THP = (() => { const dx = 426 - 256, dy = 262 - 285, c = Math.cos(-LR), s = Math.sin(-LR);
+  const px = dx * c - dy * s, py = dx * s + dy * c; return Math.atan2(py / 55, px / 195); })();
+const BGC = '#060606';
+/* o: a (A draw 0..1), ring (0..1 sweep), ringStart, part (0..1), theta, alpha, ignite (0..1 flash) */
+function drawLogo(cx, cy, size, o) {
+  const A = o.alpha == null ? 1 : o.alpha; if (A <= .002) return;
+  const s = size / 512, a = o.a == null ? 1 : o.a, ring = o.ring == null ? 1 : o.ring;
+  const th = o.theta == null ? THP : o.theta, part = o.part == null ? 1 : o.part;
+  const rs = o.ringStart == null ? THP : o.ringStart;
+  g.save(); g.translate(cx, cy); g.scale(s, s); g.translate(-256, -256);
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  // ring sample into back / front polylines
+  const back = new Path2D(), front = new Path2D();
+  if (ring > 0) {
+    const n = Math.max(6, Math.ceil(180 * ring));
+    let state = 0; // 0 none, 1 back open, 2 front open
+    for (let k = 0; k <= n; k++) {
+      const tt = rs + TAU * ring * k / n, [px, py] = lep(tt), isB = Math.sin(tt) < 0;
+      if (isB) { if (state !== 1) { if (state === 2) front.lineTo(px, py); back.moveTo(px, py); state = 1; } else back.lineTo(px, py); }
+      else { if (state !== 2) { if (state === 1) back.lineTo(px, py); front.moveTo(px, py); state = 2; } else front.lineTo(px, py); }
+    }
+  }
+  const partBack = Math.sin(th) < 0;
+  const drawPart = () => {
+    if (part <= 0) return;
+    const [px, py] = lep(th), ig = o.ignite || 0;
+    g.globalAlpha = A * part; g.drawImage(GLOW, px - 70 - ig * 120, py - 70 - ig * 120, 140 + ig * 240, 140 + ig * 240);
+    g.globalAlpha = A * clamp(part * 3); g.fillStyle = BGC; g.beginPath(); g.arc(px, py, 15, 0, TAU); g.fill();
+    g.globalAlpha = A * part; g.fillStyle = '#F4F4F4'; g.beginPath(); g.arc(px, py, 12.5 * (0.4 + .6 * part) + ig * 4, 0, TAU); g.fill();
+  };
+  g.globalAlpha = A; g.strokeStyle = '#8E8E8E'; g.lineWidth = 13; g.stroke(back);
+  if (partBack) drawPart();
+  if (a > 0) {
+    g.globalAlpha = A; g.strokeStyle = '#ECECEC'; g.lineWidth = 54;
+    if (a < 1) g.setLineDash([LOGO_ALEN * a, LOGO_ALEN + 10]);
+    g.stroke(LOGO_A); g.setLineDash([]);
+  }
+  g.globalAlpha = A; g.lineCap = 'butt'; g.strokeStyle = BGC; g.lineWidth = 27; g.stroke(front);
+  g.lineCap = 'round'; g.strokeStyle = '#A8A8A8'; g.lineWidth = 13; g.stroke(front);
+  if (o.head && ring > 0 && ring < 1) { const [hx, hy] = lep(rs + TAU * ring); g.globalAlpha = A * .9; g.drawImage(GLOW, hx - 60, hy - 60, 120, 120); }
+  if (!partBack) drawPart();
+  g.restore(); g.globalAlpha = 1; g.lineCap = 'butt'; g.lineJoin = 'miter';
+}
+// sample points on the logo (logo coords) for particle convergence
+const LOGO_PTS = (() => {
+  const r = rng(4242), pts = [];
+  for (let i = 0; i < 620; i++) {
+    const leg = r() < .5 ? -1 : 1, u = r(), w = (r() - .5) * 48;
+    const x1 = 256, y1 = 104, x2 = 256 + leg * 122, y2 = 410, L = Math.hypot(x2 - x1, y2 - y1);
+    const nx = -(y2 - y1) / L, ny = (x2 - x1) / L;
+    pts.push([lerp(x1, x2, u) + nx * w, lerp(y1, y2, u) + ny * w, 1]);
+  }
+  for (let i = 0; i < 300; i++) { const th = r() * TAU, [x, y] = lep(th); pts.push([x + (r() - .5) * 9, y + (r() - .5) * 9, .7]); }
+  for (let i = 0; i < 40; i++) { const [x, y] = lep(THP), a = r() * TAU, d = r() * 12; pts.push([x + Math.cos(a) * d, y + Math.sin(a) * d, 1]); }
+  return pts.map((p, i) => ({ x: p[0], y: p[1], b: p[2], sx: r() * W, sy: r() * H, d: r(), ph: r() * TAU }));
+})();
+
+/* ---------------- ambient particle field (persistent) ---------------- */
+const NP = 1100;
+const AMB = (() => {
+  const r = rng(777), out = [];
+  for (let i = 0; i < NP; i++) {
+    const z = Math.pow(r(), 1.6);
+    out.push({ x: r() * (W + 240), y: r() * (H + 240), z, vx: (r() - .5) * 6 * (.3 + z), vy: (r() - .5) * 4 * (.3 + z) - 1.5,
+      ph: r() * TAU, tw: .6 + r() * 2.2, d: r(), big: r() < .045 });
+  }
+  return out;
+})();
+const BOK = (() => {
+  const r = rng(31337), out = [];
+  for (let i = 0; i < 16; i++) out.push({ x: r() * (W + 600), y: r() * (H + 600), s: 30 + r() * 70, a: .025 + r() * .04, vx: (r() - .5) * 10, vy: (r() - .5) * 8, ring: r() < .4 });
+  return out;
+})();
+const camX = t => Math.sin(t * .13) * 60 + Math.sin(t * .051 + 1) * 40 - t * 9;
+const camY = t => Math.sin(t * .097 + 2) * 26 + Math.cos(t * .043) * 20;
+function zoomAt(t) {   // slow push per scene + riser pushes
+  let z = 1 + .02 * Math.sin(t * .2);
+  z += .07 * eio3(seg(t, 4, 6)) * (1 - seg(t, 6, 6.6));
+  z += .05 * eio3(seg(t, 42.5, 44)) * (1 - eo3(seg(t, 44, 45)));
+  return z;
+}
+function ambAlpha(t) {
+  let a = lerp(0, .55, eio3(seg(t, 1.2, 5)));
+  a = lerp(a, .75, seg(t, 6, 6.5));
+  a = lerp(a, .5, seg(t, 14, 16));
+  a = lerp(a, .42, seg(t, 20, 21));
+  a = lerp(a, .6, seg(t, 38, 40));
+  return a;
+}
+// attraction to a point (implosion / convergence): returns k for particle with stagger d
+function attract(t, d) {
+  if (t >= 10.9 && t < 14.2) {
+    if (t < 12) return eiX(seg(t, 11.0 + d * .3, 11.74));
+    return 1 - eoX(seg(t, 12.0, 12.0 + .7 + d * 1.1));
+  }
+  if (t >= 42.8 && t < 45.6) {
+    if (t < 44) return .55 * eio3(seg(t, 42.8 + d * .4, 44.0));
+    return .55 * (1 - eoX(seg(t, 44.0, 44.8 + d * .8)));
+  }
+  return 0;
+}
+const WW = W + 240, HH = H + 240;
+function ambPos(p, t, out) {
+  const par = .2 + p.z * .8;
+  let x = p.x + p.vx * t + camX(t) * par, y = p.y + p.vy * t + camY(t) * par;
+  x = ((x % WW) + WW) % WW - 120; y = ((y % HH) + HH) % HH - 120;
+  const zf = Math.pow(zoomAt(t), .3 + par);
+  x = CX + (x - CX) * zf; y = CY + (y - CY) * zf;
+  const k = attract(t, p.d);
+  if (k > 0) {
+    // swirl slightly while collapsing
+    const ang = k * 1.2 * (p.d - .5), dx = x - CX, dy = y - CY, c = Math.cos(ang), s = Math.sin(ang);
+    x = CX + (dx * c - dy * s) * (1 - k); y = CY + (dx * s + dy * c) * (1 - k);
+  }
+  out[0] = x; out[1] = y;
+}
+const _a = [0, 0], _b = [0, 0];
+function drawAmbient(t, mul = 1) {
+  const A = ambAlpha(t) * mul; if (A <= .003) return;
+  // bokeh (near camera, strong parallax)
+  for (const b of BOK) {
+    let x = b.x + b.vx * t + camX(t) * 1.8, y = b.y + b.vy * t + camY(t) * 1.8;
+    const w2 = W + 600, h2 = H + 600;
+    x = ((x % w2) + w2) % w2 - 300; y = ((y % h2) + h2) % h2 - 300;
+    const s = b.s * zoomAt(t);
+    g.globalAlpha = b.a * A * (1 - attract(t, .5) * .9); g.drawImage(b.ring ? RINGB : SOFT, x - s, y - s, s * 2, s * 2);
+  }
+  g.fillStyle = '#EEEEEE'; g.strokeStyle = '#EEEEEE'; g.lineCap = 'round';
+  const dt = 1 / 45;
+  for (let i = 0; i < NP; i++) {
+    const p = AMB[i];
+    ambPos(p, t, _a);
+    const x = _a[0], y = _a[1];
+    if (x < -20 || x > W + 20 || y < -20 || y > H + 20) continue;
+    const tw = .55 + .45 * Math.sin(t * p.tw + p.ph);
+    const a = (.12 + .7 * p.z) * tw * A;
+    if (a < .01) continue;
+    const sz = .7 + p.z * 1.9;
+    ambPos(p, t - dt, _b);
+    const dx = x - _b[0], dy = y - _b[1], d2 = dx * dx + dy * dy;
+    g.globalAlpha = clamp(a);
+    if (d2 > 4 && d2 < 90000) {
+      g.lineWidth = sz; g.beginPath(); g.moveTo(_b[0], _b[1]); g.lineTo(x, y); g.stroke();
+    } else g.fillRect(x - sz / 2, y - sz / 2, sz, sz);
+    if (p.big) { g.globalAlpha = clamp(a * .55); const r = 7 + p.z * 12; g.drawImage(GLOW, x - r, y - r, r * 2, r * 2); }
+  }
+  g.globalAlpha = 1; g.lineCap = 'butt';
+}
+
+/* ---------------- shared motifs ---------------- */
+// particle in superposition: n ghosts around a true position, collapse c (0 = spread, 1 = collapsed)
+function quantum(x, y, r, a, t, seed, spread, c, n = 4) {
+  if (a <= .003) return;
+  const sp = spread * (1 - c);
+  for (let k = 0; k < n; k++) {
+    const ang = hash(seed, k, 3) * TAU + t * (.6 + hash(seed, k, 4)), d = sp * (.5 + .5 * hash(seed, k, 5));
+    const gx = x + Math.cos(ang) * d, gy = y + Math.sin(ang) * d * .6;
+    const sh = .45 + .55 * Math.sin(t * (7 + 5 * hash(seed, k, 6)) + k * 1.7);
+    const ga = a * (.18 + .22 * sh) * (1 - c);
+    if (ga > .005) { glow(gx, gy, r * 5, ga * .7); dot(gx, gy, r * .8, ga * 1.4); }
+  }
+  glow(x, y, r * (5 + 2 * c), a * (.5 + .4 * c)); dot(x, y, r, a);
+}
+function brackets(x, y, s, a, len = 9, w = 1) {
+  if (a <= .003) return;
+  g.globalAlpha = a; g.strokeStyle = '#ECECEC'; g.lineWidth = w; g.beginPath();
+  for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    g.moveTo(x + sx * s, y + sy * (s - len)); g.lineTo(x + sx * s, y + sy * s); g.lineTo(x + sx * (s - len), y + sy * s);
+  }
+  g.stroke(); g.globalAlpha = 1;
+}
+function tokenGlyph(x, y, s, a, w = 1.5) {
+  if (a <= .003) return;
+  g.globalAlpha = a; g.strokeStyle = '#ECECEC'; g.lineWidth = w;
+  g.beginPath(); g.arc(x, y, s, 0, TAU); g.stroke();
+  g.fillStyle = '#ECECEC'; g.beginPath(); const d = s * .42;
+  g.moveTo(x, y - d); g.lineTo(x + d, y); g.lineTo(x, y + d); g.lineTo(x - d, y); g.closePath(); g.fill();
+  g.globalAlpha = 1;
+}
+// header-style orbit field
+function orbitField(cx, cy, a, t, prog = 1, scale = 1, rotAdd = 0, count = 7) {
+  if (a <= .003) return;
+  for (let i = 0; i < count; i++) {
+    const rx = (300 + i * 135) * scale, ry = rx * .26, rot = -.2 + i * .035 + rotAdd + Math.sin(t * .1 + i) * .01;
+    const pi = clamp(prog * 1.4 - i * .06);
+    const al = a * (.2 - i * .019);
+    ringDepth(cx, cy, rx, ry, rot, al, 1, eio5(pi), Math.PI * .9 + i * .3, .35);
+    // orbiting particles
+    if (pi > .3) for (let k = 0; k < 2; k++) {
+      const th = hash(i, k, 21) * TAU + t * (.22 - i * .018) * (k ? 1 : 1.3);
+      const [px, py] = ep(cx, cy, rx, ry, rot, th), dep = Math.sin(th) < 0 ? .45 : 1;
+      glow(px, py, 22, a * .55 * dep * seg(pi, .3, .8)); dot(px, py, 1.8, a * .9 * dep * seg(pi, .3, .8));
+    }
+  }
+}
+function scramble(len, seed, fr, set = GLYPHS) { let s = ''; for (let i = 0; i < len; i++) s += set[Math.floor(hash(seed, i, fr) * set.length)]; return s; }
+
+/* ======================= SCENES ======================= */
+
+/* ---- S1 0–6: one particle → superposition → watched ---- */
+function S1(t) {
+  if (t > 6.2) return;
+  const fin = eo5(seg(t, .5, 1.5));
+  const split = eoX(seg(t, 2.0, 2.9));
+  const conv = eioX(seg(t, 5.25, 6.0));         // pull to S2 node position
+  const cyP = lerp(440, CY, conv);
+  const rot = t * .45 + split * 1.2;
+  const rx = lerp(0, 170, split) * (1 + .25 * eio3(seg(t, 4, 5.4))) * (1 - conv);
+  const ry = rx * .34;
+  const tilt = -.16;
+  // probability orbit hairline
+  ellipse(CX, cyP, rx * 1.0, ry, tilt, .16 * split * (1 - conv), 1);
+  ellipse(CX, cyP, rx * 1.35, ry * 1.35, tilt, .06 * split * (1 - conv), 1);
+  // ghosts
+  const ghosts = [];
+  for (let k = 0; k < 5; k++) {
+    const th = rot + k * TAU / 5;
+    let [x, y] = ep(CX, cyP, rx, ry, tilt, th);
+    x += vnoise(t * 3 + k * 9, k) * 4 * split; y += vnoise(t * 3 + k * 5, k + 9) * 3 * split;
+    const depth = Math.sin(th) < 0 ? .62 : 1;
+    const sh = .5 + .5 * Math.sin(t * (8 + k * 1.3) + k);
+    const a = fin * lerp(1, (.42 + .3 * sh) * depth, split) * (k === 0 ? 1 : split);
+    ghosts.push([x, y, a]);
+    // trailing ghost echoes (superposition smear)
+    for (let e = 1; e <= 3; e++) {
+      const [ex, ey] = ep(CX, cyP, rx, ry, tilt, th - e * .07);
+      glow(ex, ey, 18, a * .12 * split / e);
+    }
+    glow(x, y, 46 - 14 * split, a * .7);
+    dot(x, y, 3.6 - .6 * split, a);
+  }
+  // connection lines between ghosts (faint pentagon) — entanglement
+  if (split > 0 && conv < 1) {
+    g.globalAlpha = .07 * split * (1 - conv); g.strokeStyle = '#ECECEC'; g.lineWidth = 1; g.beginPath();
+    for (let k = 0; k < 5; k++) { const p = ghosts[k], q = ghosts[(k + 2) % 5]; g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); }
+    g.stroke(); g.globalAlpha = 1;
+  }
+  // scan line 4.0–5.1
+  const su = seg(t, 4.0, 5.1);
+  if (su > 0 && su < 1) {
+    const sy = lerp(-60, H + 60, eio3(su));
+    const gr = g.createLinearGradient(0, sy - 140, 0, sy + 6);
+    gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(1, 'rgba(255,255,255,.07)');
+    g.fillStyle = gr; g.fillRect(0, sy - 140, W, 146);
+    const lg = g.createLinearGradient(0, 0, W, 0);
+    lg.addColorStop(0, 'rgba(255,255,255,0)'); lg.addColorStop(.5, 'rgba(255,255,255,.9)'); lg.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = lg; g.fillRect(0, sy - .5, W, 1.2);
+    // dot grid revealed in the wake
+    g.fillStyle = '#ECECEC';
+    for (let gy = 36; gy < H; gy += 54) {
+      const dd = sy - gy; if (dd < 0 || dd > 320) continue;
+      const ga = .32 * Math.exp(-dd / 90);
+      g.globalAlpha = ga;
+      for (let gx = 42; gx < W; gx += 54) g.fillRect(gx - 1, gy - 1, 2, 2);
+    }
+    g.globalAlpha = 1;
+  }
+  // brackets lock onto ghosts as the scan passes ("watched")
+  for (let k = 0; k < 5; k++) {
+    const [x, y, a] = ghosts[k];
+    const tPass = 4.0 + 1.1 * ((y + 60) / (H + 120)) * .85 + .02;
+    const u = eoX(seg(t, tPass, tPass + .45));
+    const out = eio3(seg(t, 5.3, 5.75));
+    brackets(x, y, lerp(70, 17, u), .75 * u * (1 - out) * split, 6);
+  }
+  // text
+  txt('ON-CHAIN, EVERYTHING IS VISIBLE', CX, 712, { size: 17, fam: FM, trk: .32, color: C_SEC, align: 'center',
+    fx: fxDecode(t, 1.0, .022, .3, 5.45, .4) });
+  txt('EVERY LAUNCH IS WATCHED.', CX, 810, { size: 62, fam: FD, trk: .04, align: 'center', clip: true,
+    fx: fxType(t, 3.0, .8 / 24, 5.5, 62) });
+  // typing caret
+  const nType = clamp(Math.floor((t - 3.0) / (.8 / 24)) + 1, 0, 24);
+  if (t > 2.9 && t < 5.2) {
+    const L = lay('EVERY LAUNCH IS WATCHED.', 62, FD, .04 * 62);
+    const x0 = CX - L.w / 2, cxp = x0 + L.xs[nType] + 4;
+    const blink = t < 3.85 ? 1 : (Math.floor(t * 4) % 2 ? .15 : 1);
+    g.globalAlpha = .8 * blink; g.fillStyle = '#ECECEC'; g.fillRect(cxp, 810 - 50, 3, 56); g.globalAlpha = 1;
+  }
+}
+
+/* ---- S2 6–12: snipers, copycats, public wallet ---- */
+const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+function fakeAddr(r) { let a = ''; for (let i = 0; i < 4; i++) a += B58[Math.floor(r() * 58)]; a += '…'; for (let i = 0; i < 4; i++) a += B58[Math.floor(r() * 58)]; return a; }
+// Streak bursts locked to the score's whooshes: start times + side (-1 = from left, +1 = from right).
+// Each streak leaves its edge exactly at the burst start and snaps onto the node 0.2–0.45 s later (whoosh peak).
+const BURSTS = [[6.5, -1], [7.25, 1], [8.5, -1], [9.25, 1], [10.5, -1], [11.0, 1]];
+const WALLETS = (() => {
+  const r = rng(6061), out = [];
+  BURSTS.forEach(([t0, side], b) => {
+    const n = b === 5 ? 7 : 9;
+    for (let j = 0; j < n; j++) {
+      const spread = (r() - .5) * 1.7;                    // ±49° around the horizontal
+      const ang = (side < 0 ? Math.PI : 0) + spread;
+      const td = t0 + j * .018 + r() * .02;               // all leave at/just after the cue
+      const ta = t0 + .22 + r() * .2;                     // arrive inside the whoosh peak window
+      out.push({ ang, td, ta, dur: ta - td, lab: fakeAddr(r), show: r() < .36, dl: 300 + r() * 360, sx: Math.cos(ang), sy: Math.sin(ang) });
+    }
+  });
+  return out;
+})();
+const BURST_HIT = BURSTS.map(([t0]) => t0 + .32);         // node pulse at the burst's mean arrival
+const NODE_ADDR = (() => fakeAddr(rng(99)))();
+function S2(t) {
+  if (t < 5.95 || t > 12.0) return;
+  const K = eiX(seg(t, 11.0, 11.72));                     // implosion
+  const vis = 1 - seg(t, 11.62, 11.75);
+  const im = (x, y) => [lerp(x, CX, K), lerp(y, CY, K)];
+  const nIn = eoX(seg(t, 5.95, 6.4));
+  const fr = Math.floor(t * 60);
+  // target lock crosshair (10.0+)
+  const lock = eoX(seg(t, 10.0, 10.55));
+  if (lock > 0) {
+    const ca = .13 * lock * (1 - K);
+    line(0, CY, CX - 70, CY, ca); line(CX + 70, CY, W, CY, ca);
+    line(CX, 0, CX, CY - 70, ca); line(CX, CY + 70, CX, H, ca);
+    for (let k = -8; k <= 8; k++) { if (!k) continue; line(CX + k * 100, CY - 5, CX + k * 100, CY + 5, ca * 1.3); line(CX - 5, CY + k * 100, CX + 5, CY + k * 100, ca * 1.3); }
+  }
+  // wallet streaks
+  g.lineCap = 'round';
+  for (let i = 0; i < WALLETS.length; i++) {
+    const wl = WALLETS[i], td = wl.td;
+    if (t < td) continue;
+    const R0 = 1080, R1 = 50;
+    const p = seg(t, td, wl.ta), u = eio3(p);
+    const sx = CX + wl.sx * R0, sy = CY + wl.sy * R0;
+    const ex = CX + wl.sx * R1, ey = CY + wl.sy * R1;
+    if (p < 1) {
+      const hx = lerp(sx, ex, u), hy = lerp(sy, ey, u);
+      const u2 = eio3(clamp(p - .3)), tx = lerp(sx, ex, u2 * .75 + u * .25 * (u2 > 0)), ty = lerp(sy, ey, u2 * .75 + u * .25 * (u2 > 0));
+      const [ax, ay] = im(tx, ty), [bx, by] = im(hx, hy);
+      const gr = g.createLinearGradient(ax, ay, bx, by);
+      gr.addColorStop(0, 'rgba(236,236,236,0)'); gr.addColorStop(1, `rgba(255,255,255,${.85 * vis})`);
+      g.strokeStyle = gr; g.lineWidth = 1.6; g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke();
+      glow(bx, by, 16, .6 * vis);
+      if (wl.show) txt(wl.lab, bx + wl.sy * 16, by - wl.sx * 16, { size: 14, fam: FM, trk: .08, color: C_SEC, alpha: .85 * vis * (1 - K) });
+    } else {
+      const age = t - wl.ta;
+      const la = (.12 * Math.exp(-age * .9) + .05) * vis;
+      const [ax, ay] = im(sx, sy), [bx, by] = im(ex, ey);
+      line(ax, ay, bx, by, la, 1);
+      // tiny snap flash
+      const fl = 1 - seg(age, 0, .25);
+      if (fl > 0) glow(bx, by, 40, .5 * fl * vis);
+      if (wl.show) {
+        const lx = CX + wl.sx * wl.dl, ly = CY + wl.sy * wl.dl;
+        if (ly < 790 && ly > 40 && lx > 60 && lx < W - 200) {
+          const [qx, qy] = im(lx, ly);
+          const la2 = (.32 + .3 * lock) * seg(age, 0, .3) * vis * (1 - K);
+          dot(qx, qy, 1.6, la2 * 1.4);
+          txt(wl.lab, qx + 10, qy - 8, { size: 14, fam: FM, trk: .08, color: C_SEC, alpha: la2 });
+        }
+      }
+    }
+  }
+  g.lineCap = 'butt';
+  // copycats (8.0+)
+  for (let k = 0; k < 8; k++) {
+    const t0 = 8.0 + k * .09; if (t < t0) continue;
+    const th = -Math.PI / 2 + k * TAU / 8 + .2;
+    let x = CX + Math.cos(th) * 250, y = CY + Math.sin(th) * 165;
+    const pop = eoX(seg(t, t0, t0 + .35));
+    const gl = t < t0 + .28;
+    const jit = Math.floor(t * 12);
+    x += (gl ? (hash(k, fr, 1) - .5) * 40 : (hash(k, jit, 2) - .5) * 3); y += (gl ? (hash(k, fr, 5) - .5) * 6 : 0);
+    const [qx, qy] = im(x, y);
+    const a = (gl ? (hash(k, fr, 3) > .35 ? .8 : .15) : .5 * (.75 + .25 * Math.sin(t * 6 + k))) * pop * vis * lerp(1, .55, lock);
+    // dotted tether
+    g.setLineDash([2, 6]); line(lerp(CX, qx, .22), lerp(CY, qy, .22), lerp(CX, qx, .82), lerp(CY, qy, .82), .2 * pop * vis * (1 - K)); g.setLineDash([]);
+    tokenGlyph(qx, qy, 22 * (1 - K * .7), a);
+    if (hash(k, Math.floor(t * 8), 9) > .78) tokenGlyph(qx + 9, qy, 22 * (1 - K * .7), a * .3); // white-only ghost slice
+  }
+  // launch node
+  const nodeA = nIn * vis;
+  let burst = 0;
+  for (const tb of BURST_HIT) { if (t >= tb) burst = Math.max(burst, 1 - seg(t, tb, tb + .35)); }
+  glow(CX, CY, 70 + burst * 40, (.22 + .3 * burst) * nodeA);
+  tokenGlyph(CX, CY, 26 * (1 - K * .6), nodeA);
+  g.save(); g.translate(CX, CY); g.rotate(t * .6); g.setLineDash([3, 7]);
+  ellipse(0, 0, (50 + burst * 10) * (1 - K), (50 + burst * 10) * (1 - K), 0, .5 * nodeA, 1); g.setLineDash([]); g.restore();
+  // pulse rings on each burst
+  for (const tb of BURST_HIT) {
+    const u = seg(t, tb, tb + .7);
+    if (u > 0 && u < 1) ellipse(CX, CY, 50 + eoX(u) * 120, 50 + eoX(u) * 120, 0, .3 * (1 - u) * vis * (1 - K), 1);
+  }
+  // public wallet lock-on (10.0)
+  if (lock > 0) {
+    const s = lerp(320, 80, lock) * (1 - K);
+    brackets(CX, CY, s, .85 * lock * vis * (1 - K), 14, 1.4);
+    txt(NODE_ADDR, CX, CY - s - 18, { size: 16, fam: FM, trk: .14, align: 'center', color: C_TXT, alpha: lock * (1 - K),
+      fx: fxDecode(t, 10.1, .03, .2) });
+    txt('PUBLIC', CX, CY + s + 34, { size: 14, fam: FM, trk: .4, align: 'center', color: C_SEC, alpha: lock * (1 - K),
+      fx: fxDecode(t, 10.3, .04, .2) });
+  }
+  // implosion core
+  if (t > 11.0) {
+    const c = seg(t, 11.0, 11.75);
+    glow(CX, CY, lerp(60, 26, c), .4 + .6 * c);
+    dot(CX, CY, 2 + c * 1.5, .9);
+  }
+}
+// S2 headline (glitch in/out) rendered via offscreen strip
+const S2_TXT = [[6.0, 8.0, 'SNIPERS FRONT-RUN.'], [8.0, 10.0, 'COPYCATS CLONE.'], [10.0, 11.3, 'YOUR WALLET IS PUBLIC.']];
+function S2text(t) {
+  if (t < 5.98 || t > 11.6) return;
+  // soft dark pool under the text for legibility (no visible shape)
+  g.save(); g.translate(CX, 905); g.scale(1, .22);
+  const pg = g.createRadialGradient(0, 0, 0, 0, 0, 900);
+  pg.addColorStop(0, 'rgba(5,5,5,.88)'); pg.addColorStop(.6, 'rgba(5,5,5,.55)'); pg.addColorStop(1, 'rgba(5,5,5,0)');
+  g.fillStyle = pg; g.fillRect(-900, -900, 1800, 1800); g.restore();
+  const fr = Math.floor(t * 60);
+  for (const [a, b, s] of S2_TXT) {
+    if (t < a || t >= b) continue;
+    const inG = t < a + .22, outG = t > b - .16;
+    const prev = g; g = tb; tb.clearRect(0, 0, W, 300);
+    const fx = (i, n) => {
+      const r = hash(i, Math.floor(t * 30), 4);
+      if (inG && r > seg(t, a, a + .22)) return { a: .7, ch: GLYPHS[Math.floor(hash(i, fr, 8) * GLYPHS.length)] };
+      if (outG && r < seg(t, b - .16, b)) return r < seg(t, b - .16, b) * .5 ? null : { a: .6, ch: GLYPHS[Math.floor(hash(i, fr, 8) * GLYPHS.length)] };
+      return { a: 1 };
+    };
+    const outFade = b === 11.3 ? 1 - eio3(seg(t, 11.0, 11.3)) : 1;
+    txt(s, CX, 180, { size: 76, fam: FD, trk: .04, align: 'center', fx, alpha: outFade });
+    g = prev;
+    if (inG || outG) {
+      const n = 9;
+      for (let k = 0; k < n; k++) {
+        const y0 = k * 300 / n, h = 300 / n, dx = (hash(k, fr, 2) - .5) * 70 * (hash(k, fr, 3) > .5 ? 1 : .15);
+        g.drawImage(TB, 0, y0, W, h, dx, 725 + y0, W, h);
+      }
+      g.globalAlpha = .22; g.globalCompositeOperation = 'lighter';
+      g.drawImage(TB, (hash(fr, 1, 1) - .5) * 30, 725); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+    } else g.drawImage(TB, 0, 725);
+  }
+}
+function frameGlitch(t) {
+  let amp = 0;
+  for (const tt of [6.0, 8.0, 10.0]) if (t >= tt && t < tt + .16) amp = Math.max(amp, 1 - (t - tt) / .16);
+  if (amp <= 0) return;
+  const fr = Math.floor(t * 60);
+  gb.clearRect(0, 0, W, H); gb.drawImage(cv, 0, 0);
+  for (let k = 0; k < 11; k++) {
+    const y = hash(k, fr, 31) * H, h = 6 + hash(k, fr, 32) * 70, dx = (hash(k, fr, 33) - .5) * 110 * amp;
+    g.drawImage(GB, 0, y, W, h, dx, y, W, h);
+  }
+  g.globalAlpha = .12 * amp; g.globalCompositeOperation = 'lighter'; g.drawImage(GB, 14 * amp, 0);
+  g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+}
+
+/* ---- S3 12–14 drop → logo; S4 14–20 headline ---- */
+const HL = [['THE FIRST', 0, 14.25], ['PRIVACY', 0, 14.75], ['QUANTUM', 1, 15.25], ['LAUNCHPAD', 1, 15.75]];
+const HL_LINES = ['THE FIRST PRIVACY', 'QUANTUM LAUNCHPAD'];
+function logoTheta(t) {
+  if (t < 14) return THP;
+  const e = t < 15 ? (t - 14) * (t - 14) / 2 : (t - 14.5);
+  return THP + .9 * e;
+}
+function S3S4(t) {
+  if (t < 11.95 || t > 20.1) return;
+  // drop flash / shockwaves
+  if (t >= 12 && t < 13.4) {
+    for (let k = 0; k < 3; k++) {
+      const u = seg(t, 12 + k * .07, 13.3 + k * .1); if (u <= 0 || u >= 1) continue;
+      const r = eoX(u) * (1350 - k * 300);
+      ellipse(CX, CY, r, r * (k === 1 ? .32 : 1), k === 1 ? -.2 : 0, (1 - u) * (.55 - k * .12), 2 - k * .5);
+    }
+  }
+  // background orbit field (S4)
+  const of = seg(t, 13.6, 15.2), ofOut = eio5(seg(t, 19.45, 20.05));
+  orbitField(CX, 610, (1 - ofOut) * .95, t, eio3(of), 1 + ofOut * .6, ofOut * .5);
+  // logo
+  const mv = eio5(seg(t, 14.0, 14.9));
+  const lcx = CX, lcy = lerp(430, 196, mv), ls = lerp(410, 150, mv);
+  const lout = eio5(seg(t, 19.45, 19.95));
+  const ig = t >= 13.0 ? Math.exp(-(t - 13.0) * 5) : 0;
+  drawLogo(lcx, lcy - lout * 30, ls * (1 - lout * .15), {
+    a: eio5(seg(t, 12.05, 12.62)), ring: eio5(seg(t, 12.3, 12.95)), ringStart: THP, head: true,
+    part: eoBack(seg(t, 12.98, 13.18)), ignite: ig, theta: logoTheta(t), alpha: 1 - lout
+  });
+  if (ig > .01) glow(lcx + (lep(THP)[0] - 256) * ls / 512, lcy + (lep(THP)[1] - 256) * ls / 512, 260 * ig + 40, .8 * ig);
+  // wordmark
+  if (t < 14.6) txt('AGORAND', CX, 800, { size: 94, fam: FD, trk: .16, align: 'center', clip: true,
+    fx: fxRise(t, 12.82, .07, .6, 94, 14.0, .03, .4) });
+  if (t < 14.6) txt('PRIVACY  ·  QUANTUM  ·  SOLANA', CX, 870, { size: 16, fam: FM, trk: .34, align: 'center', color: C_TER,
+    fx: fxDecode(t, 13.35, .015, .2, 14.0, .3) });
+  // headline
+  if (t > 14.1) {
+    const size = 84, trk = .03;
+    for (const [w, li, t0] of HL) {
+      const lnStr = HL_LINES[li], L = lay(lnStr, size, FD, trk * size), idx = lnStr.indexOf(w);
+      const x0 = CX - L.w / 2 + L.xs[idx], y = li === 0 ? 520 : 636;
+      const fx = fxRise(t, t0, .028, .55, size, 19.4 + li * .06, .012, .42);
+      txt(w, x0, y, { size, fam: FD, trk, clip: true, fx });
+      // hit flash
+      const hit = Math.exp(-Math.max(0, t - t0) * 6) * (t >= t0);
+      if (hit > .02) {
+        g.globalCompositeOperation = 'lighter';
+        txt(w, x0, y, { size, fam: FD, trk, alpha: hit * .7, clip: true, fx });
+        g.globalCompositeOperation = 'source-over';
+        const Lw = lay(w, size, FD, trk * size);
+        line(x0, y + 26, x0 + Lw.w * eoX(seg(t, t0, t0 + .4)), y + 26, hit * .7, 1);
+      }
+    }
+    // sub-line 17.0
+    const st = 'POWERED BY HELIUS PRIVACY RINGS';
+    const r = txt(st, CX, 772, { size: 24, fam: FD, trk: .2, align: 'center', color: C_SEC,
+      fx: fxDecode(t, 17.0, .02, .25, 19.45, .35, false) });
+    const hl = eoX(seg(t, 17.0, 17.9)) * (1 - eio5(seg(t, 19.45, 19.9)));
+    line(r.x0 - 40 - 140 * hl, 764, r.x0 - 40, 764, .3 * hl);
+    line(r.x0 + r.w + 40, 764, r.x0 + r.w + 40 + 140 * hl, 764, .3 * hl);
+  }
+}
+
+/* ---- feature scenes shared text block ---- */
+const TX = 176;
+function featureText(t, t0, label, title, bodyStr, tBody) {
+  const tOut = t0 + 5.45;
+  const la = eoX(seg(t, t0 + .05, t0 + .6)) * (1 - eio5(seg(t, tOut, tOut + .35)));
+  line(TX, 346, TX + 44 * la, 346, .6 * la, 1);
+  txt(label, TX + 62, 352, { size: 17, fam: FM, trk: .3, color: C_SEC, fx: fxDecode(t, t0 + .05, .02, .25, tOut, .35) });
+  title.forEach((ln, li) => {
+    txt(ln, TX - 4, 452 + li * 84, { size: 66, fam: FD, trk: .03, clip: true,
+      fx: fxRise(t, t0 + .28 + li * .14, .03, .6, 66, tOut + li * .05, .012, .42) });
+  });
+  const by = 452 + (title.length - 1) * 84 + 82;
+  body(bodyStr, TX, by, { size: 32, fam: FB, color: C_SEC, maxW: 680, lh: 46, t, t0: tBody, stag: .05, tOut: tOut + .08 });
+}
+const VCX = 1390, VCY = 540;
+
+/* ---- S5 20–26 superposition launch ---- */
+const WAVE_N = 56;
+const WAVE = (() => { const r = rng(2020), o = []; for (let i = 0; i < WAVE_N; i++) o.push({ sx: 900 + r() * 1000, sy: r() * H, d: r(), gs: r() }); return o; })();
+function S5(t) {
+  if (t < 19.6 || t > 26.1) return;
+  const inn = seg(t, 19.7, 20.9), out = eio5(seg(t, 25.5, 26.05));
+  const col = eoX(seg(t, 23.0, 23.38));
+  const x0 = 1080, x1 = 1700;
+  // timer ring (no numbers)
+  const ringIn = eio5(seg(t, 20.0, 21.0));
+  const R = 310 * (1 + out * .5);
+  const ra = (1 - out) * ringIn;
+  ellipse(VCX, VCY, R, R, 0, .13 * ra, 1);
+  // ticks
+  g.globalAlpha = .22 * ra; g.strokeStyle = '#ECECEC'; g.lineWidth = 1; g.beginPath();
+  for (let k = 0; k < 120; k++) {
+    if (k / 120 > ringIn) break;
+    const a = -Math.PI / 2 + k * TAU / 120 + out * .6, l = k % 10 === 0 ? 14 : 6;
+    g.moveTo(VCX + Math.cos(a) * (R + 10), VCY + Math.sin(a) * (R + 10));
+    g.lineTo(VCX + Math.cos(a) * (R + 10 + l), VCY + Math.sin(a) * (R + 10 + l));
+  }
+  g.stroke(); g.globalAlpha = 1;
+  // hidden sweep: head wanders unpredictably; segments masked
+  const head = -Math.PI / 2 + (t - 20) * 1.1 + vnoise((t - 20) * .9, 3) * 1.4;
+  if (col < 1) {
+    g.save(); g.setLineDash([26, 14, 4, 14]); g.lineDashOffset = -t * 40;
+    ellipse(VCX, VCY, R - 14, R - 14, 0, .5 * ra * (1 - col), 1.4, head - 1.6, head);
+    g.restore();
+    const [hx, hy] = [VCX + Math.cos(head) * (R - 14), VCY + Math.sin(head) * (R - 14)];
+    glow(hx, hy, 26, .6 * ra * (1 - col)); dot(hx, hy, 2.4, ra * (1 - col));
+  }
+  if (col > 0) {
+    const pu = seg(t, 23.0, 24.1);
+    ellipse(VCX, VCY, R - 14, R - 14, 0, (.55 - .3 * pu) * ra, 1.4);
+    if (pu < 1) ellipse(VCX, VCY, R + eoX(pu) * 240, R + eoX(pu) * 240, 0, .45 * (1 - pu), 1.5);
+  }
+  // reveal state label
+  const lblA = ra * (1 - out);
+  const fr = Math.floor(t * 20);
+  const lbl = t < 23 ? 'REVEAL  ' + scramble(5, 77, fr, MASKG) : 'REVEALED';
+  txt(lbl, VCX, VCY - R - 46, { size: 15, fam: FM, trk: .34, align: 'center', color: t < 23 ? C_TER : C_TXT, alpha: lblA,
+    fx: t < 23 ? null : fxDecode(t, 23.0, .03, .15) });
+  // the wave
+  const amp = 120 * (1 - col);
+  const lineA = col * (1 - out);
+  if (lineA > 0) {
+    const sx = 1 + out * 1.4;
+    const lx0 = VCX - (VCX - x0 + 30) * sx * eoX(seg(t, 23.0, 23.5)), lx1 = VCX + (x1 + 30 - VCX) * sx * eoX(seg(t, 23.0, 23.5));
+    line(lx0, VCY, lx1, VCY, .85 * lineA, 1.4);
+    const fl = 1 - seg(t, 23.0, 23.6);
+    if (fl > 0) { g.globalAlpha = .5 * fl; g.drawImage(SOFT, lx0, VCY - 60, lx1 - lx0, 120); g.globalAlpha = 1; }
+  }
+  for (let i = 0; i < WAVE_N; i++) {
+    const w = WAVE[i], u = i / (WAVE_N - 1);
+    const env = Math.sin(Math.PI * u);
+    let x = lerp(x0, x1, u), y = VCY + amp * env * (Math.sin(u * 9 + t * 2.2) * .7 + Math.sin(u * 4.1 - t * 1.3) * .3);
+    const e = eoX(clamp(inn * 1.6 - w.d * .6));
+    x = lerp(w.sx, x, e); y = lerp(w.sy, y, e);
+    x = lerp(x, VCX + (x - VCX) * (1 + out * 1.4), out);
+    const a = e * (1 - out) * (.55 + .45 * env);
+    quantum(x, y, 2.2, a, t, i + 500, 36 * (.4 + env), col, 3);
+    if (col < 1 && col > 0) {  // collapse streak
+      line(x, y, x, VCY, .25 * (1 - col) * a);
+    }
+  }
+}
+
+/* ---- S6 26–32 privacy rings ---- */
+const RINGS6 = [[150, 50, -.26, .9], [232, 82, -.16, -.6], [318, 116, -.32, .42]];
+const AMTS = (() => {
+  const r = rng(2626), o = [];
+  const angs = [-1.15, -.45, .3, 1.0, -2.0, 2.2];
+  for (let i = 0; i < 6; i++) {
+    let s = ''; const L = 4 + Math.floor(r() * 4);
+    for (let k = 0; k < L; k++) s += (k === L - 3 && r() < .7) ? '.' : '0123456789'[Math.floor(r() * 10)];
+    o.push({ s, ang: angs[i], t0: 27.0 + i * .36, d: 360 + r() * 60 });
+  }
+  return o;
+})();
+function S6(t) {
+  if (t < 25.7 || t > 32.1) return;
+  const out = eio5(seg(t, 31.5, 32.0));
+  const nodeIn = eoX(seg(t, 26.0, 26.6));
+  const shrink = 1 - out * .85;
+  // rings
+  RINGS6.forEach(([rx, ry, rot, sp], k) => {
+    const pr = eio5(seg(t, 26.1 + k * .14, 26.95 + k * .14));
+    const rr = rot + Math.sin(t * .25 + k) * .05 + out * sp * 2;
+    const tilt = 1 + .12 * Math.sin(t * .4 + k * 2);
+    ringDepth(VCX, VCY, rx * shrink, ry * tilt * shrink, rr, .5 * (1 - out * .6), 1.1, pr, Math.PI + k, .35);
+    // orbiting particles with trails
+    if (pr > .5) for (let j = 0; j < 3 + k; j++) {
+      const th = hash(k, j, 61) * TAU + t * sp * (1.1 + out * 4);
+      const dep = Math.sin(th) < 0 ? .35 : 1;
+      for (let e = 0; e < 6; e++) {
+        const [px, py] = ep(VCX, VCY, rx * shrink, ry * tilt * shrink, rr, th - Math.sign(sp) * e * .045);
+        if (e === 0) { glow(px, py, 20, .6 * dep * seg(pr, .5, 1)); dot(px, py, 2, dep * seg(pr, .5, 1)); }
+        else dot(px, py, 1.4, .3 * dep * (1 - e / 6) * seg(pr, .5, 1));
+      }
+    }
+  });
+  // deposits / withdrawals
+  const TR = [[27.4, 1, 2.5], [28.3, -1, -.4], [29.2, 1, 1.9], [30.1, -1, .9], [30.8, 1, 3.4]];
+  TR.forEach(([t0, dir, ang], k) => {
+    const u = seg(t, t0, t0 + 1.0); if (u <= 0 || u >= 1) return;
+    const [rx, ry, rot] = RINGS6[2];
+    const [ex, ey] = ep(VCX, VCY, rx * shrink, ry * shrink, rot, ang);
+    const fx = VCX + Math.cos(ang) * 620, fy = VCY + Math.sin(ang) * 300 + (k % 2 ? 120 : -120);
+    const [ax, ay, bx, by] = dir > 0 ? [fx, fy, ex, ey] : [ex, ey, fx, fy];
+    const la = Math.sin(Math.PI * u) * .35 * (1 - out);
+    g.setLineDash([2, 5]); line(ax, ay, bx, by, la); g.setLineDash([]);
+    const e = eio3(u), px = lerp(ax, bx, e), py = lerp(ay, by, e);
+    const pa = dir > 0 ? (1 - seg(u, .8, 1)) : seg(u, 0, .2) * (1 - seg(u, .85, 1));
+    glow(px, py, 22, .6 * pa * (1 - out)); dot(px, py, 2.4, pa * (1 - out));
+    if (dir > 0) { const f = seg(u, .8, 1); if (f > 0 && f < 1) ellipse(ex, ey, 6 + f * 26, 6 + f * 26, 0, .5 * (1 - f), 1); }
+    txt(dir > 0 ? 'DEPOSIT' : 'WITHDRAW', (ax + bx) / 2 + 14, (ay + by) / 2 - 12, { size: 12, fam: FM, trk: .3, color: C_TER, alpha: Math.sin(Math.PI * u) * .9 * (1 - out) });
+  });
+  // amounts: digits scramble into masked glyphs
+  const fr = Math.floor(t * 24);
+  AMTS.forEach((am, i) => {
+    const u = seg(t, am.t0, am.t0 + 1.4); if (u <= 0) return;
+    const d = 40 + eo5(u) * am.d * .62;
+    const x = VCX + Math.cos(am.ang) * d * 1.15, y = VCY + Math.sin(am.ang) * d * .62 - eo5(u) * 30;
+    if (x < 1010) return;
+    const fade = eoX(seg(t, am.t0, am.t0 + .3)) * (1 - out) * (1 - seg(t, 31.0, 31.5) * .5);
+    const ph = seg(t, am.t0 + .25, am.t0 + .95);
+    let s = '';
+    for (let k = 0; k < am.s.length; k++) {
+      const c = am.s[k];
+      const lockK = ph * am.s.length * 1.3 - k;
+      if (lockK > 1) s += '•';
+      else s += c === '.' ? '.' : '0123456789'[Math.floor(hash(i * 31 + k, fr, 91) * 10)];
+    }
+    txt(s, x, y, { size: 20, fam: FM, trk: .14, align: 'center', color: lockK0(ph) ? C_TXT : C_SEC, alpha: fade * .9 });
+  });
+  function lockK0(ph) { return ph >= 1; }
+  // wallet node
+  glow(VCX, VCY, 70, .5 * nodeIn * (1 - out * .5));
+  dot(VCX, VCY, 6, nodeIn);
+  ellipse(VCX, VCY, 20, 20, 0, .5 * nodeIn * (1 - out), 1);
+  txt('YOUR WALLET', VCX, VCY + 210, { size: 13, fam: FM, trk: .34, align: 'center', color: C_TER, alpha: nodeIn * (1 - out),
+    fx: fxDecode(t, 26.3, .03, .2, 31.4, .3) });
+}
+
+/* ---- S7 32–38 sealed dev vault ---- */
+const CHAINS = (() => { const r = rng(6767), o = []; for (let i = 0; i < 67; i++) o.push({ n: 6 + Math.floor(r() * 12), ph: r(), d: r() }); return o; })();
+function S7(t) {
+  if (t < 31.7 || t > 38.1) return;
+  const out = eio5(seg(t, 37.5, 38.0));
+  const snap = t >= 35.0 ? Math.exp(-(t - 35.0) * 4) : 0;
+  const locked = t >= 35.0;
+  // hash chains (Winternitz) — rise as a backdrop
+  const cx0 = 1040, cx1 = 1740, base = 905, step = 26;
+  g.fillStyle = '#ECECEC';
+  for (let i = 0; i < 67; i++) {
+    const ch = CHAINS[i], x = lerp(cx0, cx1, i / 66);
+    const ts = 32.05 + i * .028 + ch.ph * .25;
+    const grow = clamp((t - ts) / (2.9 - (i * .028)) );
+    const nShown = Math.min(ch.n, Math.floor(eo3(grow) * ch.n + .0001) + (grow > 0 ? 1 : 0));
+    if (nShown <= 0) continue;
+    const drop = out * (220 + ch.d * 300);
+    const topY = base - (nShown - 1) * step + drop;
+    const dist = Math.abs(x - VCX);
+    const near = dist < 260 ? .45 : 1;
+    const a = (.16 + .14 * snap) * near * (1 - out);
+    line(x, base + drop, x, topY, a, 1);
+    for (let k = 0; k < nShown; k++) {
+      const y = base - k * step + drop;
+      g.globalAlpha = (k === nShown - 1 ? .9 : .35) * near * (1 - out) * (1 + snap); g.fillRect(x - 1.5, y - 1.5, 3, 3);
+    }
+    if (!locked || snap > .02) glow(x, topY, 12, (.4 + snap) * near * (1 - out) * (locked ? snap : 1));
+  }
+  g.globalAlpha = 1;
+  // dark disc behind the dial
+  const din = eio5(seg(t, 31.75, 32.6));
+  const R = 205 * lerp(.1, 1, din) * (1 + out * .6);
+  const dg = g.createRadialGradient(VCX, VCY, 0, VCX, VCY, R * 1.25);
+  dg.addColorStop(0, 'rgba(5,5,5,.95)'); dg.addColorStop(.8, 'rgba(5,5,5,.85)'); dg.addColorStop(1, 'rgba(5,5,5,0)');
+  g.fillStyle = dg; g.beginPath(); g.arc(VCX, VCY, R * 1.25, 0, TAU); g.fill();
+  const da = din * (1 - out);
+  ellipse(VCX, VCY, R, R, 0, .35 * da, 1);
+  ellipse(VCX, VCY, R * .86, R * .86, 0, .14 * da, 1);
+  // 24 hour ticks
+  g.strokeStyle = '#ECECEC'; g.lineWidth = 1.2; g.beginPath(); g.globalAlpha = .45 * da;
+  for (let k = 0; k < 24; k++) {
+    const a = -Math.PI / 2 + k * TAU / 24 + out * .8, l = k % 6 === 0 ? 16 : 7;
+    g.moveTo(VCX + Math.cos(a) * (R - 4), VCY + Math.sin(a) * (R - 4)); g.lineTo(VCX + Math.cos(a) * (R - 4 - l), VCY + Math.sin(a) * (R - 4 - l));
+  }
+  g.stroke(); g.globalAlpha = 1;
+  // sweep 32.4 → 35.0
+  const sw = eio3(seg(t, 32.4, 35.0));
+  if (sw > 0) {
+    const a0 = -Math.PI / 2, a1 = a0 + TAU * sw;
+    g.lineCap = 'round'; ellipse(VCX, VCY, R * .93, R * .93, 0, (.9 + snap * .1) * da, 2.2, a0, a1); g.lineCap = 'butt';
+    if (sw < 1) {
+      const hx = VCX + Math.cos(a1) * R * .93, hy = VCY + Math.sin(a1) * R * .93;
+      glow(hx, hy, 30, .8 * da); dot(hx, hy, 3, da);
+      line(VCX, VCY, VCX + Math.cos(a1) * R * .7, VCY + Math.sin(a1) * R * .7, .25 * da);
+    }
+  }
+  if (snap > 0) {
+    const u = 1 - snap;
+    ellipse(VCX, VCY, R + eoX(seg(t, 35, 36)) * 260, R + eoX(seg(t, 35, 36)) * 260, 0, .5 * snap * (1 - out), 1.5);
+    glow(VCX, VCY - 10, 160, .35 * snap);
+  }
+  // padlock
+  const lx = VCX, ly = VCY - 6;
+  const lockDrop = t < 35 ? 0 : eoBack(seg(t, 35.0, 35.14));
+  const shY = lerp(-20, 0, lockDrop) - (t < 35 ? 4 * eio3(seg(t, 34.4, 34.95)) : 0);
+  g.globalAlpha = da; g.strokeStyle = '#ECECEC'; g.lineWidth = 2.2; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(lx - 17, ly - 4 + shY); g.lineTo(lx - 17, ly - 20 + shY); g.arc(lx, ly - 20 + shY, 17, Math.PI, 0); g.lineTo(lx + 17, ly - 4 + shY + (t < 35 ? -10 : 0)); g.stroke();
+  g.lineCap = 'butt';
+  g.beginPath(); g.roundRect(lx - 28, ly - 4, 56, 42, 5); g.stroke();
+  g.fillStyle = '#ECECEC'; g.beginPath(); g.arc(lx, ly + 14, 3.5, 0, TAU); g.fill(); g.fillRect(lx - 1, ly + 14, 2, 10);
+  g.globalAlpha = 1;
+  txt('24H TIME LOCK', VCX, VCY + 92, { size: 14, fam: FM, trk: .34, align: 'center', color: locked ? C_TXT : C_TER, alpha: da,
+    fx: fxDecode(t, 32.5, .03, .2) });
+  txt(locked ? 'SEALED' : scramble(6, 5, Math.floor(t * 20), MASKG), VCX, VCY - 92, { size: 13, fam: FM, trk: .4, align: 'center', color: locked ? C_TXT : C_TER, alpha: da * (locked ? 1 : .6),
+    fx: locked ? fxDecode(t, 35.0, .03, .12) : null });
+}
+
+/* ---- S8 38–44 three pillars ---- */
+const PIL = [[480, 38.25, ['ENTANGLED', 'PAIRS']], [960, 39.75, ['CLONE', 'SHIELD']], [1440, 41.25, ['$AGORAND', 'FEE SHARE']]];
+function S8(t) {
+  if (t < 37.9 || t > 44.1) return;
+  const out = eio5(seg(t, 43.25, 43.9));
+  const zf = 1 + .04 * eio3(seg(t, 42.5, 44));
+  g.save(); g.translate(CX, CY); g.scale(zf, zf); g.translate(-CX, -CY);
+  const iy = 440;
+  // dividers
+  for (const dx of [720, 1200]) {
+    const u = eio5(seg(t, 38.0, 38.8)) * (1 - out);
+    line(dx, 560 - 190 * u, dx, 560 + 190 * u, .14 * u, 1);
+  }
+  PIL.forEach(([x, t0, words], k) => {
+    const ap = eoX(seg(t, t0, t0 + .7)), a = ap * (1 - out);
+    const lt = t - t0;
+    if (lt < -.05) return;
+    const pull = out;   // converge to centre as pillars fade
+    const px = lerp(x, CX, pull * .4), py = lerp(iy, CY, pull * .4);
+    if (k === 0) {         // entangled pairs
+      ellipse(px, py, 92 * ap, 30 * ap, -.25, .22 * a, 1);
+      const th = lt * 1.7 + .5;
+      const [ax, ay] = ep(px, py, 92 * ap, 30 * ap, -.25, th), [bx, by] = ep(px, py, 92 * ap, 30 * ap, -.25, th + Math.PI);
+      g.setLineDash([2, 6]); line(ax, ay, bx, by, .3 * a); g.setLineDash([]);
+      quantum(ax, ay, 3.2, a, t, 801, 22, .4, 3); quantum(bx, by, 3.2, a, t, 801, 22, .4, 3);
+      dot(px, py, 1.5, .6 * a);
+      // pulse at mirror flip
+      const ph = (lt * 1.7) % Math.PI / Math.PI;
+      ellipse(px, py, 14 + ph * 40, 14 + ph * 40, 0, .2 * (1 - ph) * a, 1);
+    } else if (k === 1) {  // clone shield
+      const cyc = (lt % 1.6) / 1.6;
+      for (let j = 0; j < 4; j++) {
+        const side = j % 2 ? 1 : -1, off = (j < 2 ? 46 : 84) * side;
+        const e = eo3(seg(cyc, 0, .35)), f = eio3(seg(cyc, .45, .95));
+        const ca = .35 * e * (1 - f) * (j < 2 ? 1 : .6) * a;
+        tokenGlyph(px + off * e * (1 - f * .9), py, 26, ca, 1.2);
+      }
+      tokenGlyph(px, py, 28, a, 1.6);
+      g.save(); g.translate(px, py); g.rotate(lt * .8);
+      ellipse(0, 0, 96 * ap, 96 * ap, 0, .45 * a, 1.2, 0, TAU * .78 * ap);
+      ellipse(0, 0, 108 * ap, 108 * ap, 0, .15 * a, 1, Math.PI, Math.PI + TAU * .4 * ap);
+      g.restore();
+    } else {               // fee share
+      const cyc = clamp((lt - .5) % 2.0 / 2.0), sp = lt > .5 ? eio3(seg(cyc, 0, .5)) * (1 - eio3(seg(cyc, .8, 1))) : 0;
+      for (let j = 0; j < 6; j++) {
+        const a0 = j * TAU / 6 + lt * .4, mid = a0 + TAU / 12;
+        const off = sp * 18;
+        ellipse(px + Math.cos(mid) * off, py + Math.sin(mid) * off, 50 * ap, 50 * ap, 0, .8 * a, 1.6, a0 + .06, a0 + TAU / 6 - .06);
+        const hx = px + Math.cos(mid) * 104, hy = py + Math.sin(mid) * 104;
+        dot(hx, hy, 3, .8 * a * seg(lt, .2, .7)); ellipse(hx, hy, 9, 9, 0, .3 * a * seg(lt, .2, .7), 1);
+        const tu = seg(cyc, .2, .7);
+        if (tu > 0 && tu < 1 && lt > .5) { const e = eio3(tu); const qx = lerp(px + Math.cos(mid) * 58, hx, e), qy = lerp(py + Math.sin(mid) * 58, hy, e); glow(qx, qy, 14, .7 * a); dot(qx, qy, 1.8, a); }
+      }
+      glow(px, py, 40, .25 * a); dot(px, py, 2.5, .8 * a);
+    }
+    // words
+    words.forEach((w, li) => {
+      txt(w, px, 655 + li * 52, { size: 38, fam: FD, trk: .1, align: 'center', clip: true, alpha: 1 - out,
+        fx: fxRise(t, t0 + .08 + li * .1, .03, .55, 38) });
+    });
+    const hit = t >= t0 ? Math.exp(-(t - t0) * 5) : 0;
+    if (hit > .02) glow(px, py, 160, .35 * hit);
+  });
+  g.restore();
+  body('Double-entry ledger. No double payouts.', CX, 878, { size: 32, fam: FB, color: C_SEC, maxW: 1200, align: 'center', t, t0: 42.5, stag: .06, tOut: 43.35 });
+}
+
+/* ---- S9 44–50 outro ---- */
+function S9(t) {
+  if (t < 42.9) return;
+  const lcx = CX, lcy = 340, ls = 290, s = ls / 512;
+  // converging particles 43.0 → 44.0, then dissolve
+  const conv = t < 44 ? 1 : 1 - seg(t, 44.0, 44.7);
+  if (conv > 0) {
+    g.fillStyle = '#F0F0F0';
+    for (let i = 0; i < LOGO_PTS.length; i++) {
+      const p = LOGO_PTS[i];
+      const u = eioX(seg(t, 43.0 + p.d * .35, 44.0));
+      const tx = lcx + (p.x - 256) * s, ty = lcy + (p.y - 256) * s;
+      const sw = (1 - u) * 160;
+      const x = lerp(p.sx, tx, u) + Math.cos(p.ph + t * 2) * sw * .2, y = lerp(p.sy, ty, u) + Math.sin(p.ph + t * 2) * sw * .2;
+      const scat = t > 44 ? eo3(seg(t, 44, 44.7)) * 18 : 0;
+      const a = seg(t, 43.0, 43.3) * conv * p.b * (.4 + .6 * u);
+      g.globalAlpha = a; g.fillRect(x + Math.cos(p.ph) * scat - 1, y + Math.sin(p.ph) * scat - 1, 2, 2);
+    }
+    g.globalAlpha = 1;
+  }
+  if (t < 44) return;
+  const fin = eoX(seg(t, 44.0, 44.5));
+  // flash + shockwave
+  const fl = Math.exp(-(t - 44) * 6);
+  glow(lcx, lcy, 700 * fl + 100, .5 * fl);
+  const su = seg(t, 44.0, 45.4);
+  if (su < 1) ellipse(lcx, lcy, 160 + eoX(su) * 900, (160 + eoX(su) * 900) * .3, -.2, .4 * (1 - su), 1.5);
+  // background orbit field
+  orbitField(CX, 600, .45 * eio3(seg(t, 44.0, 45.5)), t, eio3(seg(t, 44.0, 45.6)), 1.05, 0);
+  drawLogo(lcx, lcy, ls * lerp(.94, 1, fin), { alpha: fin, theta: THP + (t - 44) * .55, ignite: fl * .6 });
+  txt('AGORAND', CX, 612, { size: 96, fam: FD, trk: .16, align: 'center', clip: true, fx: fxRise(t, 44.12, .055, .65, 96) });
+  txt('THE FIRST PRIVACY QUANTUM LAUNCHPAD', CX, 700, { size: 30, fam: FD, trk: .05, align: 'center', clip: true, fx: fxRise(t, 44.5, .014, .55, 30) });
+  txt('POWERED BY HELIUS PRIVACY RINGS', CX, 750, { size: 19, fam: FD, trk: .2, align: 'center', color: C_TER, fx: fxDecode(t, 44.85, .016, .2, 1e9, .4, false) });
+  const r = txt('ENTER THE LAUNCHPAD', CX, 880, { size: 18, fam: FM, trk: .42, align: 'center', color: C_TXT, wt: 500, fx: fxDecode(t, 45.5, .03, .25) });
+  const hl = eoX(seg(t, 45.5, 46.4));
+  line(r.x0 - 36 - 180 * hl, 874, r.x0 - 36, 874, .4 * hl);
+  line(r.x0 + r.w + 30, 874, r.x0 + r.w + 30 + 180 * hl, 874, .4 * hl);
+  dot(r.x0 - 36 - 180 * hl, 874, 2, hl * .8); dot(r.x0 + r.w + 30 + 180 * hl, 874, 2, hl * .8);
+  txt('@agorand', CX, 932, { size: 16, fam: FM, trk: .2, align: 'center', color: C_TER, fx: fxDecode(t, 45.9, .04, .2) });
+}
+
+/* ======================= FRAME ======================= */
+function focusGlow(t) {   // soft nebula behind the subject of each scene
+  let x = CX, y = CY, a = 0, s = 900;
+  if (t < 6) { a = .05 * seg(t, .5, 3); y = lerp(440, CY, seg(t, 5.2, 6)); }
+  else if (t < 12) { a = .06; }
+  else if (t < 20) { a = .07; y = lerp(430, 560, seg(t, 14, 15)); s = 1200; }
+  else if (t < 38) { x = VCX; a = .06; }
+  else if (t < 44) { a = .045; s = 1300; }
+  else { y = 420; a = .07; s = 1200; }
+  g.globalAlpha = a; g.drawImage(SOFT, x - s, y - s * .6, s * 2, s * 1.2); g.globalAlpha = 1;
+}
+function seek(tIn) {
+  const t = clamp(+tIn || 0, 0, 50);
+  g = ctx;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
+  ctx.fillStyle = '#050505'; ctx.fillRect(0, 0, W, H);
+  // camera shake on impacts
+  let sh = 0;
+  if (t >= 12 && t < 12.6) sh = 9 * Math.exp(-(t - 12) * 9);
+  if (t >= 44 && t < 44.5) sh = Math.max(sh, 5 * Math.exp(-(t - 44) * 9));
+  if (t >= 35 && t < 35.3) sh = Math.max(sh, 3 * Math.exp(-(t - 35) * 14));
+  ctx.save();
+  if (sh > 0) ctx.translate(Math.sin(t * 97) * sh, Math.cos(t * 83) * sh * .7);
+  focusGlow(t);
+  drawAmbient(t, t > 11.75 && t < 12 ? .0 : 1);
+  S1(t); S2(t); S3S4(t); S5(t); S6(t); S7(t); S8(t); S9(t);
+  if (t >= 20 && t < 38) {
+    if (t < 26.1) featureText(t, 20, '01 / ANTI-SNIPE', ['SUPERPOSITION', 'LAUNCHES'], 'Hidden reveal. One clearing price for everyone. Bots have nothing to aim at.', 23.0);
+    else if (t < 32.1) featureText(t, 26, '02 / HELIUS PRIVACY RINGS', ['PRIVATE', 'BY DEFAULT'], 'Payments, balances and payouts are encrypted. Only you can see yours.', 27.1);
+    else featureText(t, 32, '03 / QUANTUM-RESISTANT', ['SEALED', 'DEV VAULT'], 'Winternitz-signed. 24-hour time lock. No rug in the dark.', 33.1);
+  }
+  S2text(t);
+  ctx.restore();
+  frameGlitch(t);
+  // bloom
+  b1.globalCompositeOperation = 'copy'; b1.filter = 'contrast(2.2) brightness(0.8)'; b1.drawImage(cv, 0, 0, 480, 270); b1.filter = 'none';
+  b2.globalCompositeOperation = 'copy'; b2.drawImage(B1, 0, 0, 120, 68);
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = .14; ctx.drawImage(B1, 0, 0, W, H);
+  ctx.globalAlpha = .3; ctx.drawImage(B2, 0, 0, W, H);
+  ctx.globalCompositeOperation = 'source-over';
+  // drop flash
+  if (t >= 12 && t < 12.6) { ctx.globalAlpha = .92 * Math.exp(-(t - 12) * 11); ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, W, H); }
+  if (t >= 44 && t < 44.4) { ctx.globalAlpha = .35 * Math.exp(-(t - 44) * 12); ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, W, H); }
+  ctx.globalAlpha = 1;
+  ctx.drawImage(VIGN, 0, 0);
+  // grain
+  const fr = Math.round(t * 60), pat = GRAIN[fr % 6];
+  pat.setTransform(new DOMMatrix([1, 0, 0, 1, Math.floor(hash(fr, 1, 2) * 256), Math.floor(hash(fr, 3, 4) * 256)]));
+  ctx.globalAlpha = .3; ctx.fillStyle = pat; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+  // fade to black 48.5–50 (and fade-up of first frames is inherent)
+  const fb = eio3(seg(t, 48.5, 50.0));
+  if (fb > 0) { ctx.globalAlpha = fb; ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+}
+window.seek = seek;
+
+const fontLoads = [
+  '400 72px Michroma', '400 32px "Instrument Sans"', '500 32px "Instrument Sans"', '400 18px "Martian Mono"', '500 18px "Martian Mono"'
+];
+window.ready = (async () => {
+  try {
+    await document.fonts.ready;
+    await Promise.all(fontLoads.map(f => document.fonts.load(f, 'AGORAND 0123 abc •…▒░▓$/@-.,')));
+    await document.fonts.ready;
+  } catch (e) { /* fall back to system fonts */ }
+  LC.clear(); WC.clear();
+  // warm caches (layout measurement) — no effect on output
+  for (const tt of [1.5, 3.5, 7, 9, 11, 13, 16, 18, 22, 24, 28, 34, 39, 41.5, 43, 46]) seek(tt);
+  seek(0);
+  return true;
+})();
+
+// preview autoplay when opened directly (never used by the renderer)
+if (!navigator.webdriver && !/seek/.test(location.hash)) {
+  window.ready.then(() => {
+    let t0 = null;
+    const loop = (ts) => { if (t0 === null) t0 = ts; const t = ((ts - t0) / 1000) % 50; seek(t); requestAnimationFrame(loop); };
+    requestAnimationFrame(loop);
+  });
+}
+})();
+</script>
+</body>
+</html>
