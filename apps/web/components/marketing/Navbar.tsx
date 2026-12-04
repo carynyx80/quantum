@@ -33,7 +33,7 @@ export function Navbar() {
           <Image src="/logo.png" alt="" width={28} height={28} priority className="rounded-md" />
           <span className="font-display text-sm font-semibold tracking-[0.24em]">AGORAND</span>
         </Link>
-        <ul className="hidden items-center gap-0.5 lg:flex">
+        <ul className="hidden items-center gap-0.5 xl:flex">
           {LINKS.map((l) => (
             <li key={l.href}>
               <a href={l.href} className="inline-flex min-h-[44px] items-center rounded-full px-3 text-sm text-ash transition-colors hover:text-fg">
